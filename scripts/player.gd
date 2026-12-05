@@ -8,6 +8,12 @@ const MODEL_CANDIDATES: Array[String] = [
 	"res://Asset/male_modell.glb"
 ]
 
+const SEARCH_FOLDERS: Array[String] = [
+	"res://processed/models",
+	"res://Asset",
+	"res://incoming/models"
+]
+
 const LANE_WIDTH: float = 2.7
 const JUMP_VELOCITY: float = 12.6
 const GRAVITY: float = 34.0
@@ -31,34 +37,58 @@ func _ready() -> void:
 	model_pivot = Node3D.new()
 	add_child(model_pivot)
 	_build_fallback_explorer()
-	# Defer GLB loading so the first frame renders immediately without freezing the phone
 	call_deferred("_load_explorer_model")
 
+func _collect_candidate_paths() -> Array[String]:
+	var paths: Array[String] = []
+	for p: String in MODEL_CANDIDATES:
+		paths.append(p)
+	for folder: String in SEARCH_FOLDERS:
+		var dir: DirAccess = DirAccess.open(folder)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		var fname: String = dir.get_next()
+		while fname != "":
+			if not dir.current_is_dir():
+				var low: String = fname.to_lower()
+				if low.ends_with(".glb") or low.ends_with(".gltf"):
+					var full: String = folder + "/" + fname
+					if not paths.has(full):
+						paths.append(full)
+			fname = dir.get_next()
+		dir.list_dir_end()
+	return paths
+
 func _load_explorer_model() -> void:
-	for path: String in MODEL_CANDIDATES:
+	var candidates: Array[String] = _collect_candidate_paths()
+	for path: String in candidates:
 		if ResourceLoader.exists(path):
 			var packed: Resource = load(path)
 			if packed is PackedScene:
 				var instance: Node = (packed as PackedScene).instantiate()
 				if instance is Node3D:
 					var root3d: Node3D = instance as Node3D
-					if is_instance_valid(fallback_mesh):
-						fallback_mesh.queue_free()
-					model_pivot.add_child(root3d)
-					_normalize_model_transform(root3d)
-					anim_player = _find_animation_player(root3d)
-					if anim_player != null:
-						_play_best_run_animation()
-					loaded_model_path = path
-					model_loaded.emit(path)
-					print("[TempleRun2] Loaded 3D Explorer Model: ", path)
-					return
-	loaded_model_path = "Fallback Explorer"
+					var meshes: Array[MeshInstance3D] = []
+					_collect_meshes(root3d, meshes)
+					if not meshes.is_empty():
+						if is_instance_valid(fallback_mesh):
+							fallback_mesh.queue_free()
+						model_pivot.add_child(root3d)
+						_normalize_model_transform(root3d, meshes)
+						anim_player = _find_animation_player(root3d)
+						if anim_player != null:
+							_play_best_run_animation()
+						loaded_model_path = path
+						model_loaded.emit(path)
+						print("[TempleRun2] Loaded 3D Explorer Model: ", path)
+						return
+					else:
+						root3d.queue_free()
+	loaded_model_path = "Fallback (Upload real binary .glb in Asset/)"
 	model_loaded.emit(loaded_model_path)
 
-func _normalize_model_transform(root: Node3D) -> void:
-	var meshes: Array[MeshInstance3D] = []
-	_collect_meshes(root, meshes)
+func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D]) -> void:
 	if meshes.is_empty():
 		return
 	var combined := AABB()

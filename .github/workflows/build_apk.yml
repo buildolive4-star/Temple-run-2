@@ -27,14 +27,29 @@ jobs:
 
       - name: Optimize Heavy 3D Model for Smooth Mobile 60 FPS
         run: |
-          if [ -f "Asset/Male modell.glb" ] && [ ! -f "processed/models/male_explorer.glb" ]; then
-            FILE_SIZE=$(stat -c%s "Asset/Male modell.glb")
-            echo "Found Asset/Male modell.glb (${FILE_SIZE} bytes)"
-            if [ "$FILE_SIZE" -gt 1048576 ]; then
-              sudo apt-get update -qq
-              sudo apt-get install -y -qq blender
-              python3 tools/smart_asset_engine.py || true
+          python3 -c '
+          import pathlib
+          for folder in ["Asset", "incoming/models", "processed/models"]:
+              p = pathlib.Path(folder)
+              if p.exists():
+                  for f in sorted(p.iterdir()):
+                      if f.is_file():
+                          head = f.read_bytes()[:4]
+                          print(f"{f} -> {f.stat().st_size} bytes | header={head!r}")
+          '
+          NEED_OPT=0
+          for f in Asset/*.glb Asset/*.gltf incoming/models/*.glb; do
+            if [ -f "$f" ]; then
+              FSIZE=$(stat -c%s "$f")
+              if [ "$FSIZE" -gt 1048576 ]; then
+                NEED_OPT=1
+              fi
             fi
+          done
+          if [ "$NEED_OPT" -eq 1 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq blender
+            python3 tools/smart_asset_engine.py || true
           fi
           ls -lh processed/models/ || true
 
