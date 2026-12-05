@@ -1,0 +1,6 @@
+{
+  "name": "AssetForge",
+  "description": "Smart Asset Engine companion studio for Godot 4 mobile 3D games — upload 3D assets, scaffold GitHub pipelines, inspect LOD optimization reports, and manage APK builds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
