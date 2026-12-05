@@ -25,15 +25,33 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Isolate Godot Project From Companion App Folders
+      - name: Optimize Heavy 3D Model for Smooth Mobile 60 FPS
         run: |
-          for d in app gradle public .build-outputs; do
+          if [ -f "Asset/Male modell.glb" ] && [ ! -f "processed/models/male_explorer.glb" ]; then
+            FILE_SIZE=$(stat -c%s "Asset/Male modell.glb")
+            echo "Found Asset/Male modell.glb (${FILE_SIZE} bytes)"
+            if [ "$FILE_SIZE" -gt 1048576 ]; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq blender
+              python3 tools/smart_asset_engine.py || true
+            fi
+          fi
+          ls -lh processed/models/ || true
+
+      - name: Isolate Godot Project From Companion App & Raw Heavy Originals
+        run: |
+          for d in app gradle public .build-outputs originals incoming tools reports; do
             if [ -d "$d" ]; then
               touch "$d/.gdignore"
             fi
           done
-          ls -la Asset/ || true
-          ls -la processed/models/ || true
+          # If optimized mobile GLB exists, exclude raw heavy original Asset/ from APK so phone RAM never hangs
+          if [ -f "processed/models/male_explorer.glb" ] && [ -s "processed/models/male_explorer.glb" ]; then
+            echo "Using optimized processed/models/male_explorer.glb inside APK (original preserved in GitHub)."
+            touch "Asset/.gdignore"
+          else
+            echo "Using Asset/Male modell.glb directly inside APK."
+          fi
 
       - name: Download Godot 4.3 & Android Export Templates
         run: |
@@ -46,15 +64,10 @@ jobs:
           curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o /tmp/godot/templates.tpz
           unzip -q /tmp/godot/templates.tpz -d /tmp/godot/tpl
           mv /tmp/godot/tpl/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
-          ls -la "$HOME/.local/share/godot/export_templates/4.3.stable/" | head -n 20
 
       - name: Generate Debug Keystore & Configure Godot 4 Android SDK
         run: |
           SDK_PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          echo "JAVA_HOME=$JAVA_HOME"
-          echo "ANDROID_SDK=$SDK_PATH"
-          ls -la "$SDK_PATH/build-tools" || true
-
           rm -f /tmp/debug.keystore
           keytool -keyalg RSA -genkeypair \
             -alias androiddebugkey \
@@ -67,9 +80,8 @@ jobs:
           SETTINGS_CONTENT=$(printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\nexport/android/debug_keystore = "/tmp/debug.keystore"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$JAVA_HOME" "$SDK_PATH")
           printf '%s\n' "$SETTINGS_CONTENT" > "$HOME/.config/godot/editor_settings-4.tres"
           printf '%s\n' "$SETTINGS_CONTENT" > "$HOME/.config/godot/editor_settings-4.3.tres"
-          cat "$HOME/.config/godot/editor_settings-4.tres"
 
-      - name: Import Asset/Male modell.glb & Godot Resources
+      - name: Import Godot 3D Resources
         run: |
           godot --headless --path . --import || true
 

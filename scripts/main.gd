@@ -31,17 +31,16 @@ func _setup_environment_and_lights() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.10, 0.24, 0.44)
-	sky_mat.sky_horizon_color = Color(0.88, 0.60, 0.34)
-	sky_mat.ground_bottom_color = Color(0.08, 0.09, 0.12)
-	sky_mat.ground_horizon_color = Color(0.45, 0.34, 0.24)
+	sky_mat.sky_top_color = Color(0.14, 0.34, 0.62)
+	sky_mat.sky_horizon_color = Color(0.95, 0.66, 0.36)
+	sky_mat.ground_bottom_color = Color(0.14, 0.12, 0.10)
+	sky_mat.ground_horizon_color = Color(0.55, 0.42, 0.28)
 	sky.sky_material = sky_mat
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.76, 0.56, 0.38)
-	env.fog_density = 0.0085
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.95, 0.90, 0.82)
+	env.ambient_light_energy = 0.75
+	env.fog_enabled = false
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -49,10 +48,10 @@ func _setup_environment_and_lights() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.add_to_group("sun_lights")
-	sun.light_color = Color(1.0, 0.92, 0.78)
-	sun.light_energy = 1.65
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 80.0
+	sun.light_color = Color(1.0, 0.94, 0.82)
+	sun.light_energy = 1.45
+	# Keep real-time shadow maps off by default for instant boot & zero mobile GPU hang
+	sun.shadow_enabled = false
 	sun.rotation_degrees = Vector3(-42.0, -32.0, 0.0)
 	add_child(sun)
 
@@ -60,9 +59,11 @@ func _setup_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 66.0
 	camera.near = 0.2
-	camera.far = 220.0
+	camera.far = 180.0
 	camera.position = Vector3(0.0, 4.4, 7.2)
 	add_child(camera)
+	camera.current = true
+	camera.look_at(Vector3(0.0, 1.5, -14.0), Vector3.UP)
 
 func _setup_world_nodes() -> void:
 	spawner = Node3D.new()
@@ -80,7 +81,13 @@ func _setup_hud() -> void:
 	hud.start_pressed.connect(_start_run)
 	hud.restart_pressed.connect(_start_run)
 	hud.pause_toggled.connect(_on_pause_toggled)
+	if player.has_signal("model_loaded"):
+		player.connect("model_loaded", _on_model_loaded)
 	PerformanceManager.telemetry_updated.connect(hud.update_telemetry)
+
+func _on_model_loaded(model_path: String) -> void:
+	if not is_running and not is_game_over:
+		hud.call("show_title", best_score, model_path)
 
 func _reset_to_title() -> void:
 	is_running = false
@@ -109,14 +116,15 @@ func _on_pause_toggled(paused: bool) -> void:
 	get_tree().paused = paused
 
 func _process(delta: float) -> void:
+	var dt: float = minf(delta, 0.05)
 	if is_running and not is_game_over:
-		run_speed = minf(max_speed, run_speed + delta * 0.42)
-		var step: float = run_speed * delta
+		run_speed = minf(max_speed, run_speed + dt * 0.42)
+		var step: float = run_speed * dt
 		distance_traveled += step
-		player.call("update_run", delta, run_speed)
+		player.call("update_run", dt, run_speed)
 		var result: Dictionary = spawner.call(
 			"advance_and_check",
-			delta,
+			dt,
 			run_speed,
 			player.position,
 			bool(player.get("is_sliding")),
@@ -129,14 +137,14 @@ func _process(delta: float) -> void:
 		var score: int = int(distance_traveled * 2.0) + coins_collected * 25
 		hud.call("update_score", score, int(distance_traveled), coins_collected, run_speed)
 	else:
-		player.call("update_idle", delta)
+		player.call("update_idle", dt)
 
 	var target_cam := Vector3(
 		player.position.x * 0.58,
 		4.2 + player.position.y * 0.35,
 		7.0
 	)
-	camera.position = camera.position.lerp(target_cam, minf(delta * 8.0, 1.0))
+	camera.position = camera.position.lerp(target_cam, minf(dt * 8.0, 1.0))
 	camera.look_at(Vector3(player.position.x * 0.45, 1.65 + player.position.y * 0.25, -14.0), Vector3.UP)
 
 func _trigger_game_over() -> void:

@@ -1,5 +1,7 @@
 extends Node3D
 
+signal model_loaded(model_path: String)
+
 const MODEL_CANDIDATES: Array[String] = [
 	"res://processed/models/male_explorer.glb",
 	"res://Asset/Male modell.glb",
@@ -17,9 +19,10 @@ var is_grounded: bool = true
 var is_sliding: bool = false
 var slide_timer: float = 0.0
 var run_cycle: float = 0.0
-var loaded_model_path: String = "Fallback Explorer"
+var loaded_model_path: String = "Loading 3D Explorer..."
 
 var model_pivot: Node3D
+var fallback_mesh: MeshInstance3D
 var anim_player: AnimationPlayer
 var _touch_start: Vector2 = Vector2.ZERO
 var _touch_active: bool = false
@@ -27,7 +30,9 @@ var _touch_active: bool = false
 func _ready() -> void:
 	model_pivot = Node3D.new()
 	add_child(model_pivot)
-	_load_explorer_model()
+	_build_fallback_explorer()
+	# Defer GLB loading so the first frame renders immediately without freezing the phone
+	call_deferred("_load_explorer_model")
 
 func _load_explorer_model() -> void:
 	for path: String in MODEL_CANDIDATES:
@@ -37,15 +42,19 @@ func _load_explorer_model() -> void:
 				var instance: Node = (packed as PackedScene).instantiate()
 				if instance is Node3D:
 					var root3d: Node3D = instance as Node3D
+					if is_instance_valid(fallback_mesh):
+						fallback_mesh.queue_free()
 					model_pivot.add_child(root3d)
 					_normalize_model_transform(root3d)
 					anim_player = _find_animation_player(root3d)
 					if anim_player != null:
 						_play_best_run_animation()
 					loaded_model_path = path
+					model_loaded.emit(path)
 					print("[TempleRun2] Loaded 3D Explorer Model: ", path)
 					return
-	_build_fallback_explorer()
+	loaded_model_path = "Fallback Explorer"
+	model_loaded.emit(loaded_model_path)
 
 func _normalize_model_transform(root: Node3D) -> void:
 	var meshes: Array[MeshInstance3D] = []
@@ -55,6 +64,7 @@ func _normalize_model_transform(root: Node3D) -> void:
 	var combined := AABB()
 	var first: bool = true
 	for m: MeshInstance3D in meshes:
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var local_aabb: AABB = m.get_aabb()
 		var xform: Transform3D = m.transform
 		var p: Node = m.get_parent()
@@ -71,7 +81,7 @@ func _normalize_model_transform(root: Node3D) -> void:
 
 	var height: float = maxf(combined.size.y, 0.01)
 	var target_height: float = 1.85
-	var s: float = target_height / height
+	var s: float = clampf(target_height / height, 0.001, 1000.0)
 	root.scale = Vector3(s, s, s)
 	var center: Vector3 = combined.get_center()
 	root.position = Vector3(
@@ -109,17 +119,17 @@ func _play_best_run_animation() -> void:
 	anim_player.play(list[0])
 
 func _build_fallback_explorer() -> void:
-	var mesh_inst := MeshInstance3D.new()
+	fallback_mesh = MeshInstance3D.new()
 	var cap := CapsuleMesh.new()
 	cap.radius = 0.35
 	cap.height = 1.2
-	mesh_inst.mesh = cap
-	mesh_inst.position.y = 0.95
+	fallback_mesh.mesh = cap
+	fallback_mesh.position.y = 0.95
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.16, 0.82, 0.92)
 	mat.roughness = 0.35
-	mesh_inst.material_override = mat
-	model_pivot.add_child(mesh_inst)
+	fallback_mesh.material_override = mat
+	model_pivot.add_child(fallback_mesh)
 
 func reset_player() -> void:
 	current_lane = 0
