@@ -91,11 +91,13 @@ object BlueprintTemplates {
                 [preset.0.options]
 
                 custom_template/use_custom_build=false
+                custom_template/debug=""
+                custom_template/release=""
                 gradle_build/use_gradle_build=false
                 gradle_build/export_format=0
                 gradle_build/min_sdk="24"
                 gradle_build/target_sdk="34"
-                architectures/armeabi-v7a=false
+                architectures/armeabi-v7a=true
                 architectures/arm64-v8a=true
                 architectures/x86=false
                 architectures/x86_64=false
@@ -104,6 +106,9 @@ object BlueprintTemplates {
                 package/unique_name="com.buildolive.templerun2"
                 package/name="Temple Run 2"
                 package/signed=true
+                keystore/debug="/tmp/debug.keystore"
+                keystore/debug_user="androiddebugkey"
+                keystore/debug_password="android"
                 screen/immersive_mode=true
                 screen/support_small=true
                 screen/support_normal=true
@@ -1430,8 +1435,12 @@ object BlueprintTemplates {
 
                       - name: Generate Debug Keystore & Configure Godot Android SDK
                         run: |
-                          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore /tmp/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
-                          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\nexport/android/debug_keystore = "/tmp/debug.keystore"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "${'$'}JAVA_HOME" "${'$'}ANDROID_HOME" > "${'$'}HOME/.config/godot/editor_settings-4.3.tres"
+                          SDK_PATH="${'$'}{ANDROID_HOME:-${'$'}ANDROID_SDK_ROOT}"
+                          rm -f /tmp/debug.keystore
+                          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore /tmp/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999
+                          SETTINGS_CONTENT=${'$'}(printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\nexport/android/debug_keystore = "/tmp/debug.keystore"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "${'$'}JAVA_HOME" "${'$'}SDK_PATH")
+                          printf '%s\n' "${'$'}SETTINGS_CONTENT" > "${'$'}HOME/.config/godot/editor_settings-4.tres"
+                          printf '%s\n' "${'$'}SETTINGS_CONTENT" > "${'$'}HOME/.config/godot/editor_settings-4.3.tres"
 
                       - name: Import 3D Model (Asset/Male modell.glb) & Project Assets
                         run: |
