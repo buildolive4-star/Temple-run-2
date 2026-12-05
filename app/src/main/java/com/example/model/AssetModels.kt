@@ -136,8 +136,8 @@ data class PickedLocalFile(
 }
 
 data class GitHubConfig(
-    val owner: String = "",
-    val repo: String = "",
+    val owner: String = "buildolive4-star",
+    val repo: String = "Temple-run-2",
     val branch: String = "main",
     val token: String = "",
     val isConnected: Boolean = false,

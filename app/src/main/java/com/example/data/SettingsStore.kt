@@ -48,8 +48,8 @@ class SettingsStore(private val context: Context) {
 
     val gitHubConfigFlow: Flow<GitHubConfig> = context.assetForgeDataStore.data.map { prefs ->
         GitHubConfig(
-            owner = prefs[Keys.GH_OWNER].orEmpty(),
-            repo = prefs[Keys.GH_REPO].orEmpty(),
+            owner = prefs[Keys.GH_OWNER] ?: "buildolive4-star",
+            repo = prefs[Keys.GH_REPO] ?: "Temple-run-2",
             branch = prefs[Keys.GH_BRANCH] ?: "main",
             token = prefs[Keys.GH_TOKEN].orEmpty(),
             isConnected = prefs[Keys.GH_CONNECTED] ?: false,

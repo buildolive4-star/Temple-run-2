@@ -116,6 +116,7 @@ class GitHubRepository {
 
                 val assets = mutableListOf<RepoAssetItem>()
                 val folderQueries = listOf(
+                    "Asset" to AssetStage.PROCESSED,
                     "processed/models" to AssetStage.PROCESSED,
                     "processed/textures" to AssetStage.PROCESSED,
                     "processed/audio" to AssetStage.PROCESSED,
