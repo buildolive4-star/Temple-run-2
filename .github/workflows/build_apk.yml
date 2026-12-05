@@ -29,19 +29,23 @@ jobs:
         run: |
           python3 -c '
           import pathlib
-          for folder in ["Asset", "incoming/models", "processed/models"]:
+          for folder in [".", "Asset", "incoming/models", "processed/models"]:
               p = pathlib.Path(folder)
               if p.exists():
                   for f in sorted(p.iterdir()):
-                      if f.is_file():
+                      if f.is_file() and f.suffix.lower() in {".glb", ".gltf"}:
+                          size = f.stat().st_size
                           head = f.read_bytes()[:4]
-                          print(f"{f} -> {f.stat().st_size} bytes | header={head!r}")
+                          print(f"{f} -> {size} bytes | header={head!r}")
+                          if size < 100:
+                              print(f"Removing invalid tiny placeholder {f} on CI runner before Godot import")
+                              f.unlink()
           '
           NEED_OPT=0
-          for f in Asset/*.glb Asset/*.gltf incoming/models/*.glb; do
+          for f in *.glb Asset/*.glb Asset/*.gltf incoming/models/*.glb; do
             if [ -f "$f" ]; then
               FSIZE=$(stat -c%s "$f")
-              if [ "$FSIZE" -gt 1048576 ]; then
+              if [ "$FSIZE" -gt 6291456 ]; then
                 NEED_OPT=1
               fi
             fi
@@ -51,7 +55,7 @@ jobs:
             sudo apt-get install -y -qq blender
             python3 tools/smart_asset_engine.py || true
           fi
-          ls -lh processed/models/ || true
+          ls -lh *.glb Asset/ processed/models/ 2>/dev/null || true
 
       - name: Isolate Godot Project From Companion App & Raw Heavy Originals
         run: |

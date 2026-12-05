@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "smart_asset_config.json"
-SOURCE_DIRS = [ROOT / "incoming" / "models", ROOT / "Asset"]
+SOURCE_DIRS = [ROOT / "incoming" / "models", ROOT / "Asset", ROOT]
 ORIGINALS_MODELS = ROOT / "originals" / "models"
 PROCESSED_MODELS = ROOT / "processed" / "models"
 LOD_DIR = ROOT / "generated" / "lod"
@@ -50,7 +50,7 @@ def pick_budget(name: str, cfg: dict) -> int:
 
 def clean_stem(name: str) -> str:
     stem = Path(name).stem.lower().replace(" ", "_")
-    if "male" in stem and "modell" in stem:
+    if "male" in stem and ("modell" in stem or "explorer" in stem):
         return "male_explorer"
     return stem
 

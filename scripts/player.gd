@@ -4,12 +4,15 @@ signal model_loaded(model_path: String)
 
 const MODEL_CANDIDATES: Array[String] = [
 	"res://processed/models/male_explorer.glb",
+	"res://male explorer 3d model.glb",
+	"res://Asset/male explorer 3d model.glb",
 	"res://Asset/Male modell.glb",
 	"res://Asset/male_modell.glb"
 ]
 
 const SEARCH_FOLDERS: Array[String] = [
 	"res://processed/models",
+	"res://",
 	"res://Asset",
 	"res://incoming/models"
 ]
