@@ -4,7 +4,7 @@ const PlayerScript: GDScript = preload("res://scripts/player.gd")
 const TrackSpawnerScript: GDScript = preload("res://scripts/track_spawner.gd")
 const HudScript: GDScript = preload("res://scripts/hud.gd")
 
-var player: Node3D
+var player: CharacterBody3D
 var spawner: Node3D
 var camera: Camera3D
 var hud: CanvasLayer
@@ -16,6 +16,7 @@ var max_speed: float = 34.0
 var distance_traveled: float = 0.0
 var coins_collected: int = 0
 var best_score: int = 0
+var camera_shake: float = 0.0
 
 func _ready() -> void:
 	Engine.max_fps = 60
@@ -39,7 +40,7 @@ func _setup_environment_and_lights() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.95, 0.90, 0.82)
-	env.ambient_light_energy = 0.75
+	env.ambient_light_energy = 0.8
 	env.fog_enabled = false
 
 	var world_env := WorldEnvironment.new()
@@ -50,17 +51,16 @@ func _setup_environment_and_lights() -> void:
 	sun.add_to_group("sun_lights")
 	sun.light_color = Color(1.0, 0.94, 0.82)
 	sun.light_energy = 1.45
-	# Keep real-time shadow maps off by default for instant boot & zero mobile GPU hang
 	sun.shadow_enabled = false
 	sun.rotation_degrees = Vector3(-42.0, -32.0, 0.0)
 	add_child(sun)
 
 func _setup_camera() -> void:
 	camera = Camera3D.new()
-	camera.fov = 66.0
+	camera.fov = 65.0
 	camera.near = 0.2
 	camera.far = 180.0
-	camera.position = Vector3(0.0, 4.4, 7.2)
+	camera.position = Vector3(0.0, 4.2, 6.8)
 	add_child(camera)
 	camera.current = true
 	camera.look_at(Vector3(0.0, 1.5, -14.0), Vector3.UP)
@@ -69,8 +69,10 @@ func _setup_world_nodes() -> void:
 	spawner = Node3D.new()
 	spawner.set_script(TrackSpawnerScript)
 	add_child(spawner)
+	spawner.connect("obstacle_hit", _on_obstacle_hit)
+	spawner.connect("coin_collected", _on_coin_collected)
 
-	player = Node3D.new()
+	player = CharacterBody3D.new()
 	player.set_script(PlayerScript)
 	add_child(player)
 
@@ -89,12 +91,23 @@ func _on_model_loaded(model_path: String) -> void:
 	if not is_running and not is_game_over:
 		hud.call("show_title", best_score, model_path)
 
+func _on_coin_collected() -> void:
+	if not is_running or is_game_over:
+		return
+	coins_collected += 1
+
+func _on_obstacle_hit() -> void:
+	if not is_running or is_game_over:
+		return
+	_trigger_game_over()
+
 func _reset_to_title() -> void:
 	is_running = false
 	is_game_over = false
 	run_speed = 15.0
 	distance_traveled = 0.0
 	coins_collected = 0
+	camera_shake = 0.0
 	player.call("reset_player")
 	spawner.call("reset_track")
 	hud.call("show_title", best_score, String(player.get("loaded_model_path")))
@@ -106,7 +119,9 @@ func _start_run() -> void:
 	run_speed = 15.5
 	distance_traveled = 0.0
 	coins_collected = 0
+	camera_shake = 0.0
 	player.call("reset_player")
+	player.call("set_running_state", true, run_speed)
 	spawner.call("reset_track")
 	hud.call("show_playing")
 
@@ -115,41 +130,42 @@ func _on_pause_toggled(paused: bool) -> void:
 		return
 	get_tree().paused = paused
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
 	if is_running and not is_game_over:
 		run_speed = minf(max_speed, run_speed + dt * 0.42)
-		var step: float = run_speed * dt
-		distance_traveled += step
-		player.call("update_run", dt, run_speed)
-		var result: Dictionary = spawner.call(
-			"advance_and_check",
-			dt,
-			run_speed,
-			player.position,
-			bool(player.get("is_sliding")),
-			player.position.y
-		)
-		coins_collected += int(result["coins"])
-		if bool(result["hit"]):
-			_trigger_game_over()
-			return
+		player.call("set_running_state", true, run_speed)
+		distance_traveled += run_speed * dt
+		spawner.call("advance_track", dt, run_speed)
 		var score: int = int(distance_traveled * 2.0) + coins_collected * 25
 		hud.call("update_score", score, int(distance_traveled), coins_collected, run_speed)
-	else:
-		player.call("update_idle", dt)
+
+	# Dynamic chase camera with speed FOV boost and crash camera shake
+	var speed_ratio: float = clampf((run_speed - 15.0) / (max_speed - 15.0), 0.0, 1.0)
+	camera.fov = lerpf(camera.fov, 64.0 + speed_ratio * 10.0, minf(dt * 4.0, 1.0))
+
+	var shake_offset := Vector3.ZERO
+	if camera_shake > 0.0:
+		camera_shake = maxf(0.0, camera_shake - dt * 2.8)
+		shake_offset = Vector3(
+			randf_range(-camera_shake, camera_shake),
+			randf_range(-camera_shake, camera_shake),
+			0.0
+		)
 
 	var target_cam := Vector3(
 		player.position.x * 0.58,
-		4.2 + player.position.y * 0.35,
-		7.0
-	)
-	camera.position = camera.position.lerp(target_cam, minf(dt * 8.0, 1.0))
+		4.1 + player.position.y * 0.35,
+		6.8
+	) + shake_offset
+	camera.position = camera.position.lerp(target_cam, minf(dt * 9.0, 1.0))
 	camera.look_at(Vector3(player.position.x * 0.45, 1.65 + player.position.y * 0.25, -14.0), Vector3.UP)
 
 func _trigger_game_over() -> void:
 	is_game_over = true
 	is_running = false
+	camera_shake = 0.45
+	player.call("trigger_crash")
 	var final_score: int = int(distance_traveled * 2.0) + coins_collected * 25
 	if final_score > best_score:
 		best_score = final_score
