@@ -1,0 +1,40 @@
+{
+  "engine": "Godot 4.3 Mobile Vulkan",
+  "target_fps": 60,
+  "target_ram_gb": "4-6 GB",
+  "max_original_triangles": 4000000,
+  "preferred_glb_mb_range": {
+    "min": 2,
+    "max": 10,
+    "hard_limit": false
+  },
+  "core_rules": {
+    "preserve_original_models": true,
+    "allow_quality_override_above_100k": true,
+    "quality_override_max_triangles": 150000,
+    "auto_add_to_library_without_scene_placement": true
+  },
+  "category_triangle_budgets": {
+    "tree": 100000,
+    "character": 100000,
+    "hero_character": 100000,
+    "building": 100000,
+    "vehicle": 80000,
+    "rock_prop": 40000
+  },
+  "lod_profiles": {
+    "lod0_close": "50K-100K",
+    "lod1_medium": "15K-40K",
+    "lod2_far": "3K-15K",
+    "lod3_very_far": "Billboard"
+  },
+  "texture_strategy": {
+    "compression": "ASTC",
+    "preserve_normal_maps": true,
+    "hero_character": "2K",
+    "character": "1K-2K",
+    "building": "1K",
+    "tree": "512-1K",
+    "small_prop": "256-512"
+  }
+}
