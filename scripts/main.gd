@@ -40,10 +40,10 @@ var current_page: GamePage = GamePage.WELCOME
 var is_running: bool = false
 var is_game_over: bool = false
 
-var run_speed: float = 18.8
-var start_speed: float = 18.8
-var max_speed: float = 32.5
-var speed_accel: float = 0.32
+var run_speed: float = 25.5
+var start_speed: float = 25.5
+var max_speed: float = 43.0
+var speed_accel: float = 0.62
 
 var distance_traveled: float = 0.0
 var run_score_float: float = 0.0
@@ -61,7 +61,7 @@ var selected_character_name: String = "Explorer"
 var selected_mode: int = 0 # 0 = Temple Run, 1 = Jungle Run, 2 = Sky Run
 var quality_mode: int = 1
 var difficulty_mode: int = 1
-var show_fps: bool = true
+var show_fps: bool = false
 var sound_enabled: bool = true
 var music_enabled: bool = true
 
@@ -98,7 +98,7 @@ var _loading_min_timer: float = 0.0
 var _intro_timer: float = 0.0
 var _intro_phase: int = -1
 var _intro_chaser_started: bool = false
-const INTRO_DURATION: float = 3.0
+const INTRO_DURATION: float = 2.4
 var _low_fps_streak: int = 0
 var _is_exiting: bool = false
 
@@ -137,20 +137,20 @@ func _apply_quality_mode(mode: int) -> void:
 		spawner.call("set_quality_mode", quality_mode)
 
 func _apply_difficulty_tuning() -> void:
-	var speed_bonus: float = float(upgrade_speed_lvl - 1) * 0.45
+	var speed_bonus: float = float(upgrade_speed_lvl - 1) * 0.55
 	match difficulty_mode:
 		0:
-			start_speed = 16.5 + speed_bonus * 0.5
-			max_speed = 27.0 + speed_bonus
-			speed_accel = 0.25
+			start_speed = 21.5 + speed_bonus * 0.6
+			max_speed = 34.0 + speed_bonus
+			speed_accel = 0.45
 		1:
-			start_speed = 18.8 + speed_bonus * 0.5
-			max_speed = 32.5 + speed_bonus
-			speed_accel = 0.32
+			start_speed = 25.5 + speed_bonus * 0.6
+			max_speed = 43.0 + speed_bonus
+			speed_accel = 0.62
 		_:
-			start_speed = 21.5 + speed_bonus * 0.5
-			max_speed = 37.0 + speed_bonus
-			speed_accel = 0.42
+			start_speed = 29.0 + speed_bonus * 0.6
+			max_speed = 48.0 + speed_bonus
+			speed_accel = 0.78
 
 func _setup_environment_and_lights() -> void:
 	var env := Environment.new()
@@ -670,9 +670,9 @@ func _on_skip_intro_pressed() -> void:
 		_intro_chaser_started = true
 		chaser.call("start_chase", 4.5)
 	if is_instance_valid(camera):
-		camera.position = Vector3(0.0, 4.05, 6.75)
-		camera.fov = 63.0
-		camera.look_at(Vector3(0.0, 1.60, -14.5), Vector3.UP)
+		camera.position = Vector3(0.0, 4.45, 7.25)
+		camera.fov = 66.0
+		camera.look_at(Vector3(0.0, 1.45, -18.0), Vector3.UP)
 		_update_sky_backdrop_transform(true)
 	_begin_active_gameplay()
 
@@ -824,16 +824,16 @@ func _process(delta: float) -> void:
 
 	if current_page == GamePage.INTRO:
 		_intro_timer += dt
-		if _intro_timer >= 2.15 and not _intro_chaser_started:
+		if _intro_timer >= 1.65 and not _intro_chaser_started:
 			_intro_chaser_started = true
 			if is_instance_valid(chaser):
-				chaser.call("start_chase", 4.5)
+				chaser.call("start_chase", 4.0)
 		if _intro_chaser_started and is_instance_valid(chaser):
 			chaser.call("update_chaser", dt, player.position, run_speed)
 		var next_phase: int = 0
-		if _intro_timer >= 2.15:
+		if _intro_timer >= 1.65:
 			next_phase = 2
-		elif _intro_timer >= 1.10:
+		elif _intro_timer >= 0.85:
 			next_phase = 1
 		if next_phase != _intro_phase:
 			_intro_phase = next_phase
@@ -841,7 +841,7 @@ func _process(delta: float) -> void:
 				0:
 					hud.call("update_intro_caption", "JUNGLE & TEMPLE TOUR", "Golden Sunrise • Sacred Mandirs & Ancient Forest")
 				1:
-					hud.call("update_intro_caption", "DEMON TEMPLE GATE", "Sakura Groves • Giant Obstacles & Adventure Path")
+					hud.call("update_intro_caption", "DEMON TEMPLE GATE", "Swipe, Jump & Slide Through Ancient Obstacles")
 				_:
 					hud.call("update_intro_caption", "GET READY • RUN!", "Grab Shield, Magnet, Turbo & 2X Powerups!")
 		if _intro_timer >= INTRO_DURATION:
@@ -858,7 +858,7 @@ func _process(delta: float) -> void:
 		if mult_timer > 0.0:
 			mult_timer = maxf(0.0, mult_timer - dt)
 
-		var eff_speed: float = run_speed + (9.5 if boost_timer > 0.0 else 0.0)
+		var eff_speed: float = run_speed + (12.5 if boost_timer > 0.0 else 0.0)
 		_sync_powerup_visuals()
 		player.call("set_running_state", true, eff_speed)
 		distance_traveled += eff_speed * dt
@@ -895,35 +895,35 @@ func _process(delta: float) -> void:
 			target_look = Vector3(0.0, 1.02, 0.0)
 			target_fov = 50.0
 		GamePage.INTRO:
-			# 3-Phase Forward Scenic Jungle & Temple Tour — ALWAYS looking forward down -Z toward Mandirs, Demon Gate & Sunrise!
-			if _intro_timer < 1.10:
-				var u0: float = clampf(_intro_timer / 1.10, 0.0, 1.0)
+			# Crisp 2.4s Forward Scenic Jungle & Temple Tour — ALWAYS looking forward down -Z!
+			if _intro_timer < 0.85:
+				var u0: float = clampf(_intro_timer / 0.85, 0.0, 1.0)
 				var s0: float = u0 * u0 * (3.0 - 2.0 * u0)
 				target_pos = Vector3(-7.0, 10.2, 10.5).lerp(Vector3(7.0, 7.8, -14.0), s0)
 				target_look = Vector3(0.0, 2.8, -42.0).lerp(Vector3(0.0, 2.5, -56.0), s0)
-				target_fov = lerpf(70.0, 66.0, s0)
-			elif _intro_timer < 2.15:
-				var u1: float = clampf((_intro_timer - 1.10) / 1.05, 0.0, 1.0)
+				target_fov = lerpf(70.0, 67.0, s0)
+			elif _intro_timer < 1.65:
+				var u1: float = clampf((_intro_timer - 0.85) / 0.80, 0.0, 1.0)
 				var s1: float = u1 * u1 * (3.0 - 2.0 * u1)
-				target_pos = Vector3(7.0, 7.8, -14.0).lerp(Vector3(-3.4, 3.5, 1.5), s1)
-				target_look = Vector3(0.0, 2.5, -56.0).lerp(Vector3(0.0, 1.6, -24.0), s1)
-				target_fov = lerpf(66.0, 64.0, s1)
+				target_pos = Vector3(7.0, 7.8, -14.0).lerp(Vector3(-3.2, 4.0, 2.0), s1)
+				target_look = Vector3(0.0, 2.5, -56.0).lerp(Vector3(0.0, 1.6, -26.0), s1)
+				target_fov = lerpf(67.0, 66.0, s1)
 			else:
-				var u2: float = clampf((_intro_timer - 2.15) / 0.85, 0.0, 1.0)
+				var u2: float = clampf((_intro_timer - 1.65) / 0.75, 0.0, 1.0)
 				var s2: float = u2 * u2 * (3.0 - 2.0 * u2)
-				target_pos = Vector3(-3.4, 3.5, 1.5).lerp(Vector3(0.0, 4.05, 6.75), s2)
-				target_look = Vector3(0.0, 1.6, -24.0).lerp(Vector3(0.0, 1.60, -14.5), s2)
-				target_fov = lerpf(64.0, 63.0, s2)
+				target_pos = Vector3(-3.2, 4.0, 2.0).lerp(Vector3(0.0, 4.45, 7.25), s2)
+				target_look = Vector3(0.0, 1.6, -26.0).lerp(Vector3(0.0, 1.45, -18.0), s2)
+				target_fov = lerpf(66.0, 66.0, s2)
 		_:
 			var speed_ratio: float = clampf((run_speed - start_speed) / maxf(max_speed - start_speed, 1.0), 0.0, 1.0)
-			var boost_fov: float = 9.0 if boost_timer > 0.0 else 0.0
-			target_fov = 63.0 + speed_ratio * 8.0 + boost_fov
+			var boost_fov: float = 10.0 if boost_timer > 0.0 else 0.0
+			target_fov = 66.0 + speed_ratio * 11.0 + boost_fov
 			target_pos = Vector3(
-				player.position.x * 0.56,
-				4.05 + player.position.y * 0.34,
-				6.75
+				player.position.x * 0.52,
+				4.45 + player.position.y * 0.30,
+				7.25
 			) + shake_offset
-			target_look = Vector3(player.position.x * 0.44, 1.60 + player.position.y * 0.24, -14.5)
+			target_look = Vector3(player.position.x * 0.38, 1.45 + player.position.y * 0.22, -18.0)
 
 	if current_page == GamePage.INTRO:
 		camera.fov = target_fov
@@ -1016,7 +1016,7 @@ func _load_save_data() -> void:
 
 		quality_mode = clampi(int(cfg.get_value("settings", "quality_mode", 1)), 0, 2)
 		difficulty_mode = clampi(int(cfg.get_value("settings", "difficulty_mode", 1)), 0, 2)
-		show_fps = bool(cfg.get_value("settings", "show_fps", true))
+		show_fps = bool(cfg.get_value("settings", "show_fps", false))
 		sound_enabled = bool(cfg.get_value("settings", "sound_enabled", true))
 		music_enabled = bool(cfg.get_value("settings", "music_enabled", true))
 

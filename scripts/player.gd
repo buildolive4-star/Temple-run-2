@@ -49,10 +49,10 @@ const ENV_MODEL_KEYWORDS: Array[String] = [
 ]
 
 const LANE_WIDTH: float = 2.7
-const JUMP_VELOCITY: float = 14.0
-const GRAVITY: float = 36.5
-const FAST_FALL_SPEED: float = -25.0
-const SLIDE_DURATION: float = 0.72
+const JUMP_VELOCITY: float = 16.0
+const GRAVITY: float = 48.0
+const FAST_FALL_SPEED: float = -34.0
+const SLIDE_DURATION: float = 0.54
 const COYOTE_TIME: float = 0.14
 const INPUT_BUFFER_TIME: float = 0.18
 
@@ -61,7 +61,7 @@ var is_sliding: bool = false
 var is_crashed: bool = false
 var is_running_active: bool = false
 var showcase_mode: bool = true
-var current_run_speed: float = 13.0
+var current_run_speed: float = 25.5
 
 var slide_timer: float = 0.0
 var coyote_timer: float = 0.0
@@ -69,6 +69,7 @@ var jump_buffer_timer: float = 0.0
 var crash_timer: float = 0.0
 var run_cycle: float = 0.0
 var showcase_yaw: float = 0.0
+var _idle_frame: int = 0
 
 var selected_character_id: String = "explorer"
 var loaded_model_path: String = "Loading..."
@@ -140,15 +141,14 @@ func _ready() -> void:
 	_build_powerup_auras_and_pedestal()
 
 	_dust_mat = StandardMaterial3D.new()
-	_dust_mat.albedo_color = Color(0.86, 0.77, 0.62, 0.70)
-	_dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_dust_mat.roughness = 1.0
+	_dust_mat.albedo_color = Color(0.84, 0.75, 0.58)
+	_dust_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	_dust_mesh = SphereMesh.new()
-	_dust_mesh.radius = 0.12
-	_dust_mesh.height = 0.24
-	_dust_mesh.radial_segments = 8
-	_dust_mesh.rings = 4
+	_dust_mesh.radius = 0.085
+	_dust_mesh.height = 0.17
+	_dust_mesh.radial_segments = 6
+	_dust_mesh.rings = 3
 
 	_discover_characters()
 	_build_fallback_explorer()
@@ -577,8 +577,7 @@ func _build_powerup_auras_and_pedestal() -> void:
 	ring_mesh.rings = 20
 	ring_mesh.ring_segments = 6
 	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = Color(0.40, 0.98, 1.0, 0.72)
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.albedo_color = Color(0.36, 0.96, 1.0)
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_shield_ring_a = MeshInstance3D.new()
 	_shield_ring_a.mesh = ring_mesh
@@ -594,7 +593,7 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_shield_aura.add_child(_shield_ring_b)
 	add_child(_shield_aura)
 
-	# 2. Golden-Magenta Coin Magnet Energy Aura + Orbiting Sparks
+	# 2. Golden-Magenta Coin Magnet Energy Aura + Orbiting Sparks (OPAQUE for 60 FPS!)
 	_magnet_aura = Node3D.new()
 	_magnet_aura.visible = false
 	_magnet_aura.position = Vector3(0.0, 1.02, 0.0)
@@ -602,11 +601,10 @@ func _build_powerup_auras_and_pedestal() -> void:
 	var mag_ring_mesh := TorusMesh.new()
 	mag_ring_mesh.inner_radius = 0.88
 	mag_ring_mesh.outer_radius = 0.915
-	mag_ring_mesh.rings = 18
+	mag_ring_mesh.rings = 16
 	mag_ring_mesh.ring_segments = 6
 	var mag_mat := StandardMaterial3D.new()
-	mag_mat.albedo_color = Color(1.0, 0.78, 0.14, 0.78)
-	mag_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mag_mat.albedo_color = Color(1.0, 0.80, 0.16)
 	mag_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_magnet_ring = MeshInstance3D.new()
 	_magnet_ring.mesh = mag_ring_mesh
@@ -615,13 +613,12 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_magnet_aura.add_child(_magnet_ring)
 
 	var orb_mesh := SphereMesh.new()
-	orb_mesh.radius = 0.11
-	orb_mesh.height = 0.22
-	orb_mesh.radial_segments = 8
-	orb_mesh.rings = 4
+	orb_mesh.radius = 0.10
+	orb_mesh.height = 0.20
+	orb_mesh.radial_segments = 6
+	orb_mesh.rings = 3
 	var orb_mat := StandardMaterial3D.new()
-	orb_mat.albedo_color = Color(1.0, 0.26, 0.72, 0.90)
-	orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	orb_mat.albedo_color = Color(1.0, 0.28, 0.74)
 	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_magnet_orb_a = MeshInstance3D.new()
 	_magnet_orb_a.mesh = orb_mesh
@@ -638,18 +635,17 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_magnet_aura.add_child(_magnet_orb_b)
 	add_child(_magnet_aura)
 
-	# 3. Turbo Speed Boost Golden Flame Rings
+	# 3. Turbo Speed Boost Golden Flame Rings (OPAQUE for 60 FPS!)
 	_boost_aura = Node3D.new()
 	_boost_aura.visible = false
 	_boost_aura.position = Vector3(0.0, 0.96, 0.0)
 	var boost_ring_mesh := TorusMesh.new()
 	boost_ring_mesh.inner_radius = 0.78
 	boost_ring_mesh.outer_radius = 0.83
-	boost_ring_mesh.rings = 18
+	boost_ring_mesh.rings = 16
 	boost_ring_mesh.ring_segments = 6
 	var boost_mat := StandardMaterial3D.new()
-	boost_mat.albedo_color = Color(1.0, 0.56, 0.10, 0.82)
-	boost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	boost_mat.albedo_color = Color(1.0, 0.58, 0.10)
 	boost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_boost_ring_a = MeshInstance3D.new()
 	_boost_ring_a.mesh = boost_ring_mesh
@@ -669,18 +665,17 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_boost_aura.add_child(_boost_ring_b)
 	add_child(_boost_aura)
 
-	# 4. 2X Multiplier Emerald-Gold Crown Halo
+	# 4. 2X Multiplier Emerald-Gold Crown Halo (OPAQUE for 60 FPS!)
 	_mult_aura = Node3D.new()
 	_mult_aura.visible = false
 	_mult_aura.position = Vector3(0.0, 2.08, 0.0)
 	var halo_mesh := TorusMesh.new()
 	halo_mesh.inner_radius = 0.34
 	halo_mesh.outer_radius = 0.39
-	halo_mesh.rings = 16
+	halo_mesh.rings = 14
 	halo_mesh.ring_segments = 6
 	var halo_mat := StandardMaterial3D.new()
-	halo_mat.albedo_color = Color(0.24, 1.0, 0.54, 0.90)
-	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_mat.albedo_color = Color(0.24, 1.0, 0.54)
 	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var halo_mi := MeshInstance3D.new()
 	halo_mi.mesh = halo_mesh
@@ -831,7 +826,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and _touch_active:
 		var drag_ev: InputEventScreenDrag = event as InputEventScreenDrag
 		var delta_v: Vector2 = drag_ev.position - _touch_start
-		if delta_v.length() >= 36.0:
+		if delta_v.length() >= 22.0:
 			_touch_active = false
 			if absf(delta_v.x) > absf(delta_v.y):
 				if delta_v.x > 0.0:
@@ -875,7 +870,7 @@ func _init_dust_pool() -> void:
 	var parent_node: Node = get_parent()
 	if parent_node == null:
 		return
-	for i: int in range(10):
+	for i: int in range(6):
 		var puff := MeshInstance3D.new()
 		puff.mesh = _dust_mesh
 		puff.material_override = _dust_mat
@@ -917,10 +912,10 @@ func _process(delta: float) -> void:
 		_animate_idle(dt)
 		return
 
-	# Silky-smooth frame-synced spring lane switching (zero 60Hz/90Hz/120Hz jitter!)
+	# Razor-snappy frame-synced spring lane switching!
 	var target_x: float = float(current_lane) * LANE_WIDTH
 	var prev_x: float = position.x
-	position.x = lerpf(position.x, target_x, 1.0 - exp(-18.0 * dt))
+	position.x = lerpf(position.x, target_x, 1.0 - exp(-28.0 * dt))
 	velocity.x = (position.x - prev_x) / maxf(dt, 0.001)
 	position.z = 0.0
 
@@ -963,7 +958,7 @@ func _process(delta: float) -> void:
 			is_sliding = false
 			_set_collider_slide(false)
 
-	var blend: float = 1.0 - exp(-18.0 * dt)
+	var blend: float = 1.0 - exp(-22.0 * dt)
 	if is_sliding:
 		_animate_slide(dt, blend)
 	elif not grounded:
@@ -987,6 +982,9 @@ func _animate_idle(dt: float) -> void:
 
 	if skeleton == null or _using_baked_anim:
 		return
+	_idle_frame += 1
+	if _idle_frame % 2 != 0:
+		return
 	_rotate_bone_char_space("waist", 0.03 + breathe * 0.02, 0.0, 0.0, blend)
 	_rotate_bone_char_space("spine1", 0.02 + breathe * 0.025, 0.0, 0.0, blend)
 	_rotate_bone_char_space("spine2", breathe * 0.02, 0.0, 0.0, blend)
@@ -1003,7 +1001,7 @@ func _animate_idle(dt: float) -> void:
 	_rotate_bone_char_space("r_forearm", -0.45, 0.0, 0.0, blend)
 
 func _animate_sprint(dt: float, blend: float) -> void:
-	var stride_freq: float = clampf(current_run_speed * 0.65, 8.0, 15.0)
+	var stride_freq: float = clampf(current_run_speed * 0.58, 11.5, 19.5)
 	var prev_sin: float = sin(run_cycle)
 	run_cycle += dt * stride_freq
 	var s: float = sin(run_cycle)

@@ -120,7 +120,7 @@ var _sound_btn: Button
 var _music_btn: Button
 var _quality_mode: int = 1
 var _diff_mode: int = 1
-var _show_fps: bool = true
+var _show_fps: bool = false
 var _sound_on: bool = true
 var _music_on: bool = true
 
@@ -444,39 +444,35 @@ func _build_home_page(parent: Control) -> void:
 	home_diamonds_label = curr["diamonds"]
 	top_bar.add_child(curr["box"])
 
-	# Sub-bar: Best Score & World Ready Status
-	var sub_bar := HBoxContainer.new()
-	sub_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	sub_bar.offset_left = 14
-	sub_bar.offset_top = 122
-	sub_bar.offset_right = -14
-	sub_bar.offset_bottom = 164
-	sub_bar.add_theme_constant_override("separation", 8)
-	page_home.add_child(sub_bar)
-
-	var best_p: Dictionary = _make_pill("★ BEST 0", Color(1.0, 0.88, 0.30), 16, 138.0)
+	# Compact Best Score pill tucked cleanly top-left (no crowded full-width status bar!)
+	var best_p: Dictionary = _make_pill("★ BEST 0", Color(1.0, 0.88, 0.30), 15, 132.0)
 	home_best_label = best_p["label"]
-	sub_bar.add_child(best_p["panel"])
+	var best_panel: Control = best_p["panel"]
+	best_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	best_panel.offset_left = 16
+	best_panel.offset_top = 118
+	best_panel.offset_right = 162
+	best_panel.offset_bottom = 158
+	page_home.add_child(best_panel)
 
-	var stat_p: Dictionary = _make_pill("Temple World Ready", Color(0.36, 0.96, 0.82), 14, 180.0, Color(0.05, 0.11, 0.18, 0.88), Color(0.30, 0.88, 0.78, 0.75))
-	home_status_label = stat_p["label"]
-	(stat_p["panel"] as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sub_bar.add_child(stat_p["panel"])
+	home_status_label = _make_label("", 12, Color(0.36, 0.96, 0.82))
+	home_status_label.visible = false
+	page_home.add_child(home_status_label)
 
-	# Right-Side 4 Large Glossy 3D Buttons (PLAY Green, SHOP Orange, SETTINGS Purple, MORE Blue)
+	# Sleek Right-Side 4 Glossy Buttons (leaves wide clear view of the 3D Hero & Temple!)
 	var right_menu := VBoxContainer.new()
 	right_menu.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	right_menu.offset_left = -246
-	right_menu.offset_right = -16
-	right_menu.offset_top = -126
-	right_menu.offset_bottom = 224
-	right_menu.add_theme_constant_override("separation", 14)
+	right_menu.offset_left = -212
+	right_menu.offset_right = -14
+	right_menu.offset_top = -112
+	right_menu.offset_bottom = 196
+	right_menu.add_theme_constant_override("separation", 11)
 	page_home.add_child(right_menu)
 
 	home_play_btn = Button.new()
 	home_play_btn.text = "▶  PLAY"
-	home_play_btn.custom_minimum_size = Vector2(226, 74)
-	_style_button(home_play_btn, Color(0.12, 0.74, 0.26), Color(0.64, 1.0, 0.56), Color.WHITE, 26, 20)
+	home_play_btn.custom_minimum_size = Vector2(198, 66)
+	_style_button(home_play_btn, Color(0.12, 0.74, 0.26), Color(0.64, 1.0, 0.56), Color.WHITE, 24, 18)
 	home_play_btn.pressed.connect(func() -> void:
 		if not _world_ready:
 			return
@@ -487,8 +483,8 @@ func _build_home_page(parent: Control) -> void:
 
 	var shop_btn := Button.new()
 	shop_btn.text = "★  SHOP"
-	shop_btn.custom_minimum_size = Vector2(226, 64)
-	_style_button(shop_btn, Color(0.94, 0.48, 0.08), Color(1.0, 0.84, 0.36), Color.WHITE, 22, 18)
+	shop_btn.custom_minimum_size = Vector2(198, 56)
+	_style_button(shop_btn, Color(0.94, 0.48, 0.08), Color(1.0, 0.84, 0.36), Color.WHITE, 20, 16)
 	shop_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		open_shop_pressed.emit()
@@ -497,8 +493,8 @@ func _build_home_page(parent: Control) -> void:
 
 	var set_btn := Button.new()
 	set_btn.text = "≡  SETTINGS"
-	set_btn.custom_minimum_size = Vector2(226, 64)
-	_style_button(set_btn, Color(0.50, 0.22, 0.84), Color(0.84, 0.64, 1.0), Color.WHITE, 21, 18)
+	set_btn.custom_minimum_size = Vector2(198, 56)
+	_style_button(set_btn, Color(0.50, 0.22, 0.84), Color(0.84, 0.64, 1.0), Color.WHITE, 19, 16)
 	set_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		open_settings_pressed.emit()
@@ -507,8 +503,8 @@ func _build_home_page(parent: Control) -> void:
 
 	var more_btn := Button.new()
 	more_btn.text = "❖  MORE"
-	more_btn.custom_minimum_size = Vector2(226, 64)
-	_style_button(more_btn, Color(0.12, 0.48, 0.90), Color(0.56, 0.88, 1.0), Color.WHITE, 22, 18)
+	more_btn.custom_minimum_size = Vector2(198, 56)
+	_style_button(more_btn, Color(0.12, 0.48, 0.90), Color(0.56, 0.88, 1.0), Color.WHITE, 20, 16)
 	more_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		open_more_pressed.emit()
@@ -1435,66 +1431,65 @@ func _build_playing_hud(parent: Control) -> void:
 	var top_bar := HBoxContainer.new()
 	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top_bar.offset_left = 14
-	top_bar.offset_top = 42
+	top_bar.offset_top = 40
 	top_bar.offset_right = -14
-	top_bar.offset_bottom = 92
+	top_bar.offset_bottom = 86
 	top_bar.add_theme_constant_override("separation", 8)
 	page_playing.add_child(top_bar)
 
-	var score_pill: Dictionary = _make_pill("0 (0m)", Color(0.98, 0.98, 1.0), 19, 148.0)
+	var score_pill: Dictionary = _make_pill("0 (0m)", Color(0.98, 0.98, 1.0), 18, 140.0, Color(0.05, 0.08, 0.16, 0.78))
 	play_score_label = score_pill["label"]
 	(score_pill["panel"] as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.add_child(score_pill["panel"])
 
-	var coin_pill: Dictionary = _make_pill("★ 0", Color(1.0, 0.86, 0.24), 18, 96.0, Color(0.12, 0.09, 0.03, 0.92), Color(1.0, 0.82, 0.22))
+	var coin_pill: Dictionary = _make_pill("★ 0", Color(1.0, 0.86, 0.24), 17, 92.0, Color(0.12, 0.09, 0.03, 0.80), Color(1.0, 0.82, 0.22))
 	play_coin_label = coin_pill["label"]
 	top_bar.add_child(coin_pill["panel"])
 
-	var fps_pill: Dictionary = _make_pill("60 FPS", Color(0.28, 0.96, 0.64), 15, 82.0)
+	var fps_pill: Dictionary = _make_pill("60 FPS", Color(0.28, 0.96, 0.64), 14, 74.0, Color(0.05, 0.08, 0.16, 0.78))
 	play_fps_label = fps_pill["label"]
+	(fps_pill["panel"] as Control).visible = _show_fps
 	top_bar.add_child(fps_pill["panel"])
 
 	var p_btn := Button.new()
 	p_btn.text = "II"
-	p_btn.custom_minimum_size = Vector2(52, 46)
-	_style_button(p_btn, Color(0.08, 0.11, 0.18, 0.92), Color(1.0, 0.80, 0.26), Color.WHITE, 18, 14)
+	p_btn.custom_minimum_size = Vector2(48, 44)
+	_style_button(p_btn, Color(0.08, 0.11, 0.18, 0.84), Color(1.0, 0.80, 0.26), Color.WHITE, 17, 13)
 	p_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		pause_pressed.emit()
 	)
 	top_bar.add_child(p_btn)
 
-	# 4 Active Powerup Timers Grid (SHIELD, MAGNET, TURBO, 2X)
-	var pwr_grid := GridContainer.new()
-	pwr_grid.columns = 2
+	# Compact Active Powerup Strip (only appears when a powerup is active!)
+	var pwr_grid := HBoxContainer.new()
 	pwr_grid.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	pwr_grid.offset_left = 14
-	pwr_grid.offset_top = 100
+	pwr_grid.offset_top = 92
 	pwr_grid.offset_right = -14
-	pwr_grid.offset_bottom = 200
-	pwr_grid.add_theme_constant_override("h_separation", 8)
-	pwr_grid.add_theme_constant_override("v_separation", 8)
+	pwr_grid.offset_bottom = 134
+	pwr_grid.add_theme_constant_override("separation", 6)
 	page_playing.add_child(pwr_grid)
 
-	var sh_p: Dictionary = _make_pill("♦ SHIELD 8.0s", Color(0.38, 0.96, 1.0), 15, 148.0, Color(0.04, 0.18, 0.28, 0.92), Color(0.32, 0.94, 1.0))
+	var sh_p: Dictionary = _make_pill("♦ 8.0s", Color(0.38, 0.96, 1.0), 14, 96.0, Color(0.04, 0.18, 0.28, 0.84), Color(0.32, 0.94, 1.0))
 	play_shield_pill = sh_p["panel"]
 	play_shield_label = sh_p["label"]
 	play_shield_pill.visible = false
 	pwr_grid.add_child(play_shield_pill)
 
-	var mg_p: Dictionary = _make_pill("★ MAGNET 9.0s", Color(1.0, 0.86, 0.30), 15, 154.0, Color(0.24, 0.06, 0.22, 0.92), Color(1.0, 0.36, 0.80))
+	var mg_p: Dictionary = _make_pill("★ 9.0s", Color(1.0, 0.86, 0.30), 14, 96.0, Color(0.24, 0.06, 0.22, 0.84), Color(1.0, 0.36, 0.80))
 	play_magnet_pill = mg_p["panel"]
 	play_magnet_label = mg_p["label"]
 	play_magnet_pill.visible = false
 	pwr_grid.add_child(play_magnet_pill)
 
-	var bs_p: Dictionary = _make_pill("⚡ TURBO 5.5s", Color(1.0, 0.92, 0.38), 15, 148.0, Color(0.30, 0.12, 0.03, 0.92), Color(1.0, 0.56, 0.12))
+	var bs_p: Dictionary = _make_pill("⚡ 5.5s", Color(1.0, 0.92, 0.38), 14, 96.0, Color(0.30, 0.12, 0.03, 0.84), Color(1.0, 0.56, 0.12))
 	play_boost_pill = bs_p["panel"]
 	play_boost_label = bs_p["label"]
 	play_boost_pill.visible = false
 	pwr_grid.add_child(play_boost_pill)
 
-	var mx_p: Dictionary = _make_pill("▲ 2X SCORE 10s", Color(0.42, 1.0, 0.58), 15, 154.0, Color(0.05, 0.24, 0.12, 0.92), Color(0.28, 0.98, 0.50))
+	var mx_p: Dictionary = _make_pill("2X 10s", Color(0.42, 1.0, 0.58), 14, 96.0, Color(0.05, 0.24, 0.12, 0.84), Color(0.28, 0.98, 0.50))
 	play_mult_pill = mx_p["panel"]
 	play_mult_label = mx_p["label"]
 	play_mult_pill.visible = false
@@ -1950,19 +1945,19 @@ func update_score(score: int, dist: int, coins: int, shield_left: float = 0.0, m
 	if is_instance_valid(play_shield_pill):
 		play_shield_pill.visible = (shield_left > 0.0)
 		if shield_left > 0.0:
-			play_shield_label.text = "♦ SHIELD %.1fs" % shield_left
+			play_shield_label.text = "♦ %.1fs" % shield_left
 	if is_instance_valid(play_magnet_pill):
 		play_magnet_pill.visible = (magnet_left > 0.0)
 		if magnet_left > 0.0:
-			play_magnet_label.text = "★ MAGNET %.1fs" % magnet_left
+			play_magnet_label.text = "★ %.1fs" % magnet_left
 	if is_instance_valid(play_boost_pill):
 		play_boost_pill.visible = (boost_left > 0.0)
 		if boost_left > 0.0:
-			play_boost_label.text = "⚡ TURBO %.1fs" % boost_left
+			play_boost_label.text = "⚡ %.1fs" % boost_left
 	if is_instance_valid(play_mult_pill):
 		play_mult_pill.visible = (mult_left > 0.0)
 		if mult_left > 0.0:
-			play_mult_label.text = "▲ 2X SCORE %.1fs" % mult_left
+			play_mult_label.text = "2X %.1fs" % mult_left
 
 func update_telemetry(fps: float, _frame_ms: float, _draw_calls: int, _ram_mb: float) -> void:
 	var fps_int: int = int(round(fps))
