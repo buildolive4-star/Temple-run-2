@@ -63,6 +63,22 @@ func _on_bgm_finished() -> void:
 	if music_enabled and is_instance_valid(_bgm_player) and _stream_bgm != null:
 		_bgm_player.play()
 
+var _app_suspended: bool = false
+
+func set_app_suspended(suspended: bool) -> void:
+	_app_suspended = suspended
+	if not is_instance_valid(_bgm_player):
+		return
+	if suspended:
+		_bgm_player.stream_paused = true
+		for sp: AudioStreamPlayer in _sfx_players:
+			if is_instance_valid(sp):
+				sp.stop()
+	else:
+		_bgm_player.stream_paused = false
+		if music_enabled and not _bgm_player.playing and _stream_bgm != null:
+			_bgm_player.play()
+
 func set_sound_enabled(enabled: bool) -> void:
 	sound_enabled = enabled
 
@@ -70,7 +86,8 @@ func set_music_enabled(enabled: bool) -> void:
 	music_enabled = enabled
 	if not is_instance_valid(_bgm_player):
 		return
-	if music_enabled:
+	if music_enabled and not _app_suspended:
+		_bgm_player.stream_paused = false
 		if not _bgm_player.playing and _stream_bgm != null:
 			_bgm_player.play()
 	else:

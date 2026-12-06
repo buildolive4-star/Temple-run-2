@@ -44,6 +44,7 @@ var max_speed: float = 29.0
 var speed_accel: float = 0.28
 
 var distance_traveled: float = 0.0
+var run_score_float: float = 0.0
 var coins_collected: int = 0
 var best_score: int = 0
 var total_coins: int = 1250
@@ -62,14 +63,13 @@ var show_fps: bool = true
 var sound_enabled: bool = true
 var music_enabled: bool = true
 
-# Upgrades & Shop inventory
+# Upgrades & Shop inventory (Fox/Werewolf removed from Hero roster — Chaser only!)
 var upgrade_health_lvl: int = 1
 var upgrade_speed_lvl: int = 1
 var upgrade_defense_lvl: int = 1
 var owned_items: Dictionary = {
 	"char_explorer": true,
 	"char_soldier": true,
-	"char_werewolf": true,
 	"skin_classic": true,
 	"weapon_none": true
 }
@@ -77,24 +77,34 @@ var equipped_skin: String = "skin_classic"
 var equipped_weapon: String = "weapon_none"
 var daily_claimed_day: String = ""
 
-# Active run powerups & revive state
+# Active run powerups (4 powers!) & revive state
 var shield_timer: float = 0.0
 var magnet_timer: float = 0.0
+var boost_timer: float = 0.0
+var mult_timer: float = 0.0
 var revive_used_this_run: bool = false
 
-# Loading & Intro state
+# Loading & 3.6s Cinematic Jungle Tour state
 var _world_loaded: bool = false
 var _world_pct: int = 0
 var _world_ready_text: String = "Loading 3D Models... 0%"
 var _loading_min_timer: float = 0.0
 var _intro_timer: float = 0.0
-const INTRO_DURATION: float = 1.65
+var _intro_phase: int = -1
+const INTRO_DURATION: float = 3.6
 var _low_fps_streak: int = 0
+var _is_exiting: bool = false
 
 func _ready() -> void:
 	process_priority = 10
 	Engine.max_fps = 0
+	# Critical Android lifecycle safety: prevent abrupt native quit/relaunch locks
+	get_tree().set_auto_accept_quit(false)
+	get_tree().set_quit_on_go_back(false)
+	get_tree().paused = false
+
 	_load_save_data()
+	AudioManager.set_app_suspended(false)
 	AudioManager.set_sound_enabled(sound_enabled)
 	AudioManager.set_music_enabled(music_enabled)
 	_apply_difficulty_tuning()
@@ -137,13 +147,13 @@ func _apply_difficulty_tuning() -> void:
 
 func _setup_environment_and_lights() -> void:
 	var env := Environment.new()
-	# Single-pass 60 FPS mobile GLES3: BG_COLOR eliminates wasted ProceduralSky pass behind sky_backdrop.png!
+	# Single-pass 60 FPS mobile GLES3: BG_COLOR avoids extra sky shader pass behind sky_backdrop.png
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.16, 0.44, 0.78)
 
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.98, 0.92, 0.82)
-	env.ambient_light_energy = 0.96
+	env.ambient_light_energy = 0.98
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.adjustment_enabled = false
@@ -161,11 +171,10 @@ func _setup_environment_and_lights() -> void:
 	world_env.environment = env
 	add_child(world_env)
 
-	# ONE single DirectionalLight3D (halves per-pixel 3D lighting math on mobile GPUs!)
 	sun_light = DirectionalLight3D.new()
 	sun_light.add_to_group("sun_lights")
 	sun_light.light_color = Color(1.0, 0.95, 0.82)
-	sun_light.light_energy = 1.68
+	sun_light.light_energy = 1.72
 	sun_light.shadow_enabled = false
 	sun_light.rotation_degrees = Vector3(-38.0, -26.0, 0.0)
 	add_child(sun_light)
@@ -203,7 +212,7 @@ func _setup_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 62.0
 	camera.near = 0.2
-	camera.far = 165.0
+	camera.far = 175.0
 	camera.position = Vector3(0.8, 2.4, 4.9)
 	add_child(camera)
 	camera.current = true
@@ -234,7 +243,7 @@ func _setup_sky_backdrop() -> void:
 	sky_backdrop.mesh = quad
 	sky_backdrop.material_override = sky_mat_ref
 	sky_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sky_backdrop.position = Vector3(0.0, 0.0, -152.0)
+	sky_backdrop.position = Vector3(0.0, 0.0, -158.0)
 	camera.add_child(sky_backdrop)
 	_update_sky_backdrop_transform()
 
@@ -247,8 +256,8 @@ func _update_sky_backdrop_transform() -> void:
 	var vp_size: Vector2 = vp.get_visible_rect().size
 	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
 		return
-	var dist: float = 152.0
-	var frust_h: float = 2.0 * dist * tan(deg_to_rad(camera.fov * 0.5)) * 1.04
+	var dist: float = 158.0
+	var frust_h: float = 2.0 * dist * tan(deg_to_rad(camera.fov * 0.5)) * 1.05
 	var frust_w: float = frust_h * (vp_size.x / vp_size.y)
 	var quad_w: float = maxf(frust_w, frust_h * _sky_tex_aspect)
 	var quad_h: float = quad_w / maxf(_sky_tex_aspect, 0.1)
@@ -263,6 +272,8 @@ func _setup_world_nodes() -> void:
 	spawner.connect("coin_collected", _on_coin_collected)
 	spawner.connect("shield_collected", _on_shield_collected)
 	spawner.connect("magnet_collected", _on_magnet_collected)
+	spawner.connect("boost_collected", _on_boost_collected)
+	spawner.connect("multiplier_collected", _on_multiplier_collected)
 	spawner.connect("environment_progress", _on_environment_progress)
 	spawner.call("set_quality_mode", quality_mode)
 
@@ -284,6 +295,7 @@ func _setup_hud() -> void:
 	hud.get_started_pressed.connect(_on_get_started_pressed)
 	hud.play_pressed.connect(_open_mode_select_page)
 	hud.mode_selected_play.connect(_on_mode_play_pressed)
+	hud.skip_intro_pressed.connect(_on_skip_intro_pressed)
 	hud.restart_pressed.connect(_start_run_with_intro)
 	hud.open_characters_pressed.connect(_open_characters_page)
 	hud.open_upgrade_pressed.connect(_open_upgrade_page)
@@ -344,6 +356,7 @@ func _open_welcome_page() -> void:
 		chaser.call("hide_chaser")
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
+	player.call("set_pedestal_visible", false)
 	hud.call("show_welcome")
 
 func _open_home_page() -> void:
@@ -354,6 +367,8 @@ func _open_home_page() -> void:
 	camera_shake = 0.0
 	shield_timer = 0.0
 	magnet_timer = 0.0
+	boost_timer = 0.0
+	mult_timer = 0.0
 	AudioManager.set_gameplay_intensity(false)
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
@@ -425,8 +440,9 @@ func _open_settings_page() -> void:
 	hud.call("show_settings")
 
 func _on_character_selected(char_id: String) -> void:
-	selected_character_id = char_id
-	player.call("select_character", char_id)
+	var clean_id: String = char_id if (char_id == "explorer" or char_id == "soldier") else "explorer"
+	selected_character_id = clean_id
+	player.call("select_character", clean_id)
 	_save_data()
 
 func _on_upgrade_hero_pressed(stat_key: String) -> void:
@@ -449,7 +465,6 @@ func _on_upgrade_hero_pressed(stat_key: String) -> void:
 				upgrade_defense_lvl += 1
 				upgraded = true
 		_:
-			# Upgrade lowest stat
 			if upgrade_health_lvl <= upgrade_speed_lvl and upgrade_health_lvl <= upgrade_defense_lvl and upgrade_health_lvl < 10:
 				upgrade_health_lvl += 1
 				upgraded = true
@@ -492,7 +507,7 @@ func _on_shop_buy_item(item_id: String, cost: int, currency: String) -> void:
 		return
 
 	if bool(owned_items.get(item_id, false)):
-		if item_id.begins_with("char_"):
+		if item_id == "char_explorer" or item_id == "char_soldier":
 			_on_character_selected(item_id.replace("char_", ""))
 		elif item_id.begins_with("skin_"):
 			equipped_skin = item_id
@@ -518,7 +533,7 @@ func _on_shop_buy_item(item_id: String, cost: int, currency: String) -> void:
 		equipped_skin = item_id
 	elif item_id.begins_with("weapon_"):
 		equipped_weapon = item_id
-	elif item_id.begins_with("char_"):
+	elif item_id == "char_explorer" or item_id == "char_soldier":
 		_on_character_selected(item_id.replace("char_", ""))
 	AudioManager.play_level_up()
 	_save_data()
@@ -580,28 +595,50 @@ func _start_run_with_intro() -> void:
 	get_tree().paused = false
 	current_page = GamePage.INTRO
 	_intro_timer = 0.0
+	_intro_phase = -1
 	is_running = false
 	is_game_over = false
 	revive_used_this_run = false
 	_apply_difficulty_tuning()
 	run_speed = start_speed
 	distance_traveled = 0.0
+	run_score_float = 0.0
 	coins_collected = 0
 	camera_shake = 0.0
 	_low_fps_streak = 0
 	shield_timer = 6.0 if equipped_weapon == "weapon_shield_start" else 0.0
 	magnet_timer = 6.0 if equipped_weapon == "weapon_magnet_start" else 0.0
+	boost_timer = 0.0
+	mult_timer = 0.0
 
 	AudioManager.set_gameplay_intensity(true)
 	player.call("reset_player")
 	player.call("set_showcase_mode", false)
 	player.call("set_pedestal_visible", false)
-	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0)
+	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, false, false)
 	spawner.call("reset_track")
 	spawner.call("trigger_intro_reveal")
 	if is_instance_valid(chaser):
-		chaser.call("start_chase", 5.5)
+		chaser.call("start_chase", 5.8)
+
+	# Snap camera immediately to high aerial Jungle Panorama so the 3.6s Tour opens dramatically!
+	if is_instance_valid(camera):
+		camera.position = Vector3(-8.5, 11.2, -56.0)
+		camera.fov = 72.0
+		camera.look_at(Vector3(0.0, 2.8, -22.0), Vector3.UP)
+		_update_sky_backdrop_transform()
+
 	hud.call("show_intro", selected_mode)
+
+func _on_skip_intro_pressed() -> void:
+	if current_page != GamePage.INTRO:
+		return
+	spawner.call("finish_intro_reveal_immediately")
+	if is_instance_valid(camera):
+		camera.position = Vector3(0.0, 4.05, 6.75)
+		camera.fov = 63.0
+		camera.look_at(Vector3(0.0, 1.60, -14.5), Vector3.UP)
+	_begin_active_gameplay()
 
 func _begin_active_gameplay() -> void:
 	current_page = GamePage.PLAYING
@@ -629,34 +666,60 @@ func _on_coin_collected() -> void:
 	if not is_running or is_game_over:
 		return
 	var bonus: int = 2 if equipped_weapon == "weapon_coin_boost" else 1
+	if mult_timer > 0.0:
+		bonus *= 2
 	coins_collected += bonus
 	AudioManager.play_coin()
 
 func _on_shield_collected() -> void:
 	if not is_running or is_game_over:
 		return
-	shield_timer = 8.0 + float(upgrade_defense_lvl - 1) * 1.5
-	player.call("set_powerup_visuals", true, magnet_timer > 0.0)
+	shield_timer = 8.5 + float(upgrade_defense_lvl - 1) * 1.4
+	player.call("set_powerup_visuals", true, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
 	AudioManager.play_powerup()
-	hud.call("show_toast", "SHIELD ACTIVE!")
+	hud.call("show_toast", "SHIELD ACTIVE! SMASH OBSTACLES!")
 
 func _on_magnet_collected() -> void:
 	if not is_running or is_game_over:
 		return
-	magnet_timer = 9.5 + float(upgrade_speed_lvl - 1) * 1.5
-	player.call("set_powerup_visuals", shield_timer > 0.0, true)
+	magnet_timer = 10.0 + float(upgrade_speed_lvl - 1) * 1.4
+	player.call("set_powerup_visuals", shield_timer > 0.0, true, boost_timer > 0.0, mult_timer > 0.0)
 	AudioManager.play_powerup()
-	hud.call("show_toast", "COIN MAGNET ACTIVE!")
+	hud.call("show_toast", "COIN MAGNET! ALL LANES PULLED!")
+
+func _on_boost_collected() -> void:
+	if not is_running or is_game_over:
+		return
+	boost_timer = 5.5 + float(upgrade_speed_lvl - 1) * 0.45
+	camera_shake = 0.14
+	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, true, mult_timer > 0.0)
+	if is_instance_valid(chaser):
+		chaser.call("surge_back", 6.5)
+	AudioManager.play_powerup()
+	hud.call("show_toast", "TURBO SPEED BOOST! INVINCIBLE RUSH!")
+
+func _on_multiplier_collected() -> void:
+	if not is_running or is_game_over:
+		return
+	mult_timer = 10.5 + float(upgrade_health_lvl - 1) * 0.85
+	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, boost_timer > 0.0, true)
+	AudioManager.play_powerup()
+	hud.call("show_toast", "2X SCORE & COINS MULTIPLIER!")
 
 func _on_obstacle_hit() -> void:
 	if not is_running or is_game_over:
+		return
+	# Turbo Boost is completely invincible!
+	if boost_timer > 0.0:
+		camera_shake = 0.16
+		AudioManager.play_shield_break()
 		return
 	# If Shield is active, smash straight through obstacle & surge WildFox chaser back!
 	if shield_timer > 0.0:
 		shield_timer = 0.0
 		camera_shake = 0.25
 		player.call("trigger_shield_burst")
-		player.call("set_powerup_visuals", false, magnet_timer > 0.0)
+		player.call("set_powerup_visuals", false, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
 		AudioManager.play_shield_break()
 		if is_instance_valid(chaser):
 			chaser.call("surge_back", 6.0)
@@ -685,16 +748,16 @@ func _on_revive_accepted() -> void:
 	current_page = GamePage.PLAYING
 	is_running = true
 	is_game_over = false
-	shield_timer = 3.5 + float(upgrade_health_lvl - 1) * 0.5
+	shield_timer = 4.0 + float(upgrade_health_lvl - 1) * 0.5
 	spawner.call("clear_obstacles_near_player")
 	player.call("revive_player", run_speed)
-	player.call("set_powerup_visuals", true, magnet_timer > 0.0)
+	player.call("set_powerup_visuals", true, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
 	if is_instance_valid(chaser):
 		chaser.call("surge_back", 6.0)
 	AudioManager.play_revive()
 	AudioManager.set_gameplay_intensity(true)
 	hud.call("show_playing")
-	hud.call("show_toast", "REVIVED WITH SHIELD!")
+	hud.call("show_toast", "REVIVED WITH PROTECTIVE SHIELD!")
 
 func _on_revive_declined() -> void:
 	_trigger_game_over()
@@ -715,6 +778,20 @@ func _process(delta: float) -> void:
 		_intro_timer += dt
 		if is_instance_valid(chaser):
 			chaser.call("update_chaser", dt, player.position, run_speed)
+		var next_phase: int = 0
+		if _intro_timer >= 2.45:
+			next_phase = 2
+		elif _intro_timer >= 1.25:
+			next_phase = 1
+		if next_phase != _intro_phase:
+			_intro_phase = next_phase
+			match _intro_phase:
+				0:
+					hud.call("update_intro_caption", "JUNGLE & TEMPLE TOUR", "Golden Sunrise • Sacred Mandirs & Ancient Forest")
+				1:
+					hud.call("update_intro_caption", "DEMON TEMPLE GATE", "Sakura Groves • Golden Bamboo & Adventure Path")
+				_:
+					hud.call("update_intro_caption", "GET READY • RUN!", "Grab Shield, Magnet, Turbo & 2X Powerups!")
 		if _intro_timer >= INTRO_DURATION:
 			_begin_active_gameplay()
 
@@ -724,15 +801,23 @@ func _process(delta: float) -> void:
 			shield_timer = maxf(0.0, shield_timer - dt)
 		if magnet_timer > 0.0:
 			magnet_timer = maxf(0.0, magnet_timer - dt)
-		player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0)
-		player.call("set_running_state", true, run_speed)
-		distance_traveled += run_speed * dt
-		spawner.call("advance_track", dt, run_speed, player.position, bool(player.get("is_sliding")), shield_timer > 0.0, magnet_timer > 0.0)
+		if boost_timer > 0.0:
+			boost_timer = maxf(0.0, boost_timer - dt)
+		if mult_timer > 0.0:
+			mult_timer = maxf(0.0, mult_timer - dt)
+
+		var eff_speed: float = run_speed + (9.5 if boost_timer > 0.0 else 0.0)
+		player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
+		player.call("set_running_state", true, eff_speed)
+		distance_traveled += eff_speed * dt
+		spawner.call("advance_track", dt, eff_speed, player.position, bool(player.get("is_sliding")), shield_timer > 0.0, magnet_timer > 0.0, boost_timer > 0.0)
 		if is_instance_valid(chaser):
-			chaser.call("update_chaser", dt, player.position, run_speed)
+			chaser.call("update_chaser", dt, player.position, eff_speed)
 		var score_mult: float = 1.0 + float(upgrade_health_lvl - 1) * 0.12
-		var score: int = int(distance_traveled * 2.0 * score_mult) + coins_collected * 25
-		hud.call("update_score", score, int(distance_traveled), coins_collected, shield_timer, magnet_timer)
+		var pwr_mult: float = 2.0 if mult_timer > 0.0 else 1.0
+		run_score_float += eff_speed * dt * 2.0 * score_mult * pwr_mult
+		var score: int = int(run_score_float) + coins_collected * 25
+		hud.call("update_score", score, int(distance_traveled), coins_collected, shield_timer, magnet_timer, boost_timer, mult_timer)
 
 	# Smooth frame-rate independent cinematic camera framing
 	var shake_offset := Vector3.ZERO
@@ -758,18 +843,29 @@ func _process(delta: float) -> void:
 			target_look = Vector3(0.0, 1.02, 0.0)
 			target_fov = 50.0
 		GamePage.INTRO:
-			var t: float = clampf(_intro_timer / INTRO_DURATION, 0.0, 1.0)
-			var ease_t: float = t * t * (3.0 - 2.0 * t)
-			var start_p := Vector3(2.8, 2.5, -2.2)
-			var end_p := Vector3(0.0, 4.05, 6.75)
-			target_pos = start_p.lerp(end_p, ease_t)
-			var start_l := Vector3(0.0, 1.5, -18.0)
-			var end_l := Vector3(0.0, 1.60, -14.5)
-			target_look = start_l.lerp(end_l, ease_t)
-			target_fov = lerpf(68.0, 63.0, ease_t)
+			# 3-Phase Sweeping Aerial Jungle & Temple Tour!
+			if _intro_timer < 1.25:
+				var u0: float = clampf(_intro_timer / 1.25, 0.0, 1.0)
+				var s0: float = u0 * u0 * (3.0 - 2.0 * u0)
+				target_pos = Vector3(-8.5, 11.2, -56.0).lerp(Vector3(6.8, 7.6, -34.0), s0)
+				target_look = Vector3(0.0, 2.8, -22.0).lerp(Vector3(0.0, 2.5, -16.0), s0)
+				target_fov = lerpf(72.0, 68.0, s0)
+			elif _intro_timer < 2.45:
+				var u1: float = clampf((_intro_timer - 1.25) / 1.20, 0.0, 1.0)
+				var s1: float = u1 * u1 * (3.0 - 2.0 * u1)
+				target_pos = Vector3(6.8, 7.6, -34.0).lerp(Vector3(-2.6, 3.2, -6.5), s1)
+				target_look = Vector3(0.0, 2.5, -16.0).lerp(Vector3(0.0, 1.4, -1.0), s1)
+				target_fov = lerpf(68.0, 65.0, s1)
+			else:
+				var u2: float = clampf((_intro_timer - 2.45) / 1.15, 0.0, 1.0)
+				var s2: float = u2 * u2 * (3.0 - 2.0 * u2)
+				target_pos = Vector3(-2.6, 3.2, -6.5).lerp(Vector3(0.0, 4.05, 6.75), s2)
+				target_look = Vector3(0.0, 1.4, -1.0).lerp(Vector3(0.0, 1.60, -14.5), s2)
+				target_fov = lerpf(65.0, 63.0, s2)
 		_:
 			var speed_ratio: float = clampf((run_speed - start_speed) / maxf(max_speed - start_speed, 1.0), 0.0, 1.0)
-			target_fov = 63.0 + speed_ratio * 8.0
+			var boost_fov: float = 9.0 if boost_timer > 0.0 else 0.0
+			target_fov = 63.0 + speed_ratio * 8.0 + boost_fov
 			target_pos = Vector3(
 				player.position.x * 0.56,
 				4.05 + player.position.y * 0.34,
@@ -778,7 +874,7 @@ func _process(delta: float) -> void:
 			target_look = Vector3(player.position.x * 0.44, 1.60 + player.position.y * 0.24, -14.5)
 
 	var fov_t: float = 1.0 - exp(-6.5 * dt)
-	var pos_t: float = 1.0 - exp(-10.5 * dt)
+	var pos_t: float = 1.0 - exp(-9.5 * dt)
 	camera.fov = lerpf(camera.fov, target_fov, fov_t)
 	camera.position = camera.position.lerp(target_pos, pos_t)
 	camera.look_at(target_look, Vector3.UP)
@@ -790,7 +886,9 @@ func _trigger_game_over() -> void:
 	is_running = false
 	shield_timer = 0.0
 	magnet_timer = 0.0
-	player.call("set_powerup_visuals", false, false)
+	boost_timer = 0.0
+	mult_timer = 0.0
+	player.call("set_powerup_visuals", false, false, false, false)
 	if not bool(player.get("is_crashed")):
 		camera_shake = 0.40
 		AudioManager.play_crash()
@@ -799,8 +897,7 @@ func _trigger_game_over() -> void:
 	if is_instance_valid(chaser):
 		chaser.call("catch_player", player.position.x)
 
-	var score_mult: float = 1.0 + float(upgrade_health_lvl - 1) * 0.12
-	var final_score: int = int(distance_traveled * 2.0 * score_mult) + coins_collected * 25
+	var final_score: int = int(run_score_float) + coins_collected * 25
 	total_coins += coins_collected
 	total_runs += 1
 	player_xp += maxi(25, int(distance_traveled * 0.8))
@@ -822,40 +919,89 @@ func _load_save_data() -> void:
 	if err != OK:
 		err = cfg.load("user://temple_run_save.cfg")
 	if err == OK:
-		best_score = int(cfg.get_value("stats", "best_score", 0))
-		total_coins = int(cfg.get_value("stats", "total_coins", 1250))
-		total_diamonds = int(cfg.get_value("stats", "total_diamonds", 50))
-		total_runs = int(cfg.get_value("stats", "total_runs", 0))
-		player_xp = int(cfg.get_value("stats", "player_xp", 120))
-		player_level = int(cfg.get_value("stats", "player_level", 1))
-		selected_character_id = String(cfg.get_value("player", "character_id", "explorer"))
-		selected_mode = int(cfg.get_value("player", "selected_mode", 0))
+		best_score = maxi(0, int(cfg.get_value("stats", "best_score", 0)))
+		total_coins = maxi(0, int(cfg.get_value("stats", "total_coins", 1250)))
+		total_diamonds = maxi(0, int(cfg.get_value("stats", "total_diamonds", 50)))
+		total_runs = maxi(0, int(cfg.get_value("stats", "total_runs", 0)))
+		player_xp = maxi(0, int(cfg.get_value("stats", "player_xp", 120)))
+		player_level = maxi(1, int(cfg.get_value("stats", "player_level", 1)))
+		var loaded_char: String = String(cfg.get_value("player", "character_id", "explorer"))
+		# Fox/Werewolf is Chaser-only now: force valid human Hero!
+		selected_character_id = loaded_char if (loaded_char == "explorer" or loaded_char == "soldier") else "explorer"
+		selected_mode = clampi(int(cfg.get_value("player", "selected_mode", 0)), 0, 2)
 		upgrade_health_lvl = clampi(int(cfg.get_value("upgrades", "health", 1)), 1, 10)
 		upgrade_speed_lvl = clampi(int(cfg.get_value("upgrades", "speed", 1)), 1, 10)
 		upgrade_defense_lvl = clampi(int(cfg.get_value("upgrades", "defense", 1)), 1, 10)
 		equipped_skin = String(cfg.get_value("shop", "equipped_skin", "skin_classic"))
 		equipped_weapon = String(cfg.get_value("shop", "equipped_weapon", "weapon_none"))
 		daily_claimed_day = String(cfg.get_value("rewards", "daily_day", ""))
-		var saved_owned: Variant = cfg.get_value("shop", "owned", owned_items)
-		if saved_owned is Dictionary:
-			owned_items = saved_owned as Dictionary
-		quality_mode = int(cfg.get_value("settings", "quality_mode", 1))
-		difficulty_mode = int(cfg.get_value("settings", "difficulty_mode", 1))
+
+		# Safe PackedStringArray persistence (migrates old Dictionary format cleanly without crashes)
+		var saved_keys: Variant = cfg.get_value("shop", "owned_keys", null)
+		if saved_keys is PackedStringArray:
+			for k: String in (saved_keys as PackedStringArray):
+				if k != "char_werewolf":
+					owned_items[k] = true
+		else:
+			var legacy_owned: Variant = cfg.get_value("shop", "owned", null)
+			if legacy_owned is Dictionary:
+				for k_var: Variant in (legacy_owned as Dictionary).keys():
+					var k_str: String = String(k_var)
+					if k_str != "char_werewolf" and bool((legacy_owned as Dictionary)[k_var]):
+						owned_items[k_str] = true
+
+		owned_items["char_explorer"] = true
+		owned_items["char_soldier"] = true
+		owned_items["skin_classic"] = true
+		owned_items["weapon_none"] = true
+
+		quality_mode = clampi(int(cfg.get_value("settings", "quality_mode", 1)), 0, 2)
+		difficulty_mode = clampi(int(cfg.get_value("settings", "difficulty_mode", 1)), 0, 2)
 		show_fps = bool(cfg.get_value("settings", "show_fps", true))
 		sound_enabled = bool(cfg.get_value("settings", "sound_enabled", true))
 		music_enabled = bool(cfg.get_value("settings", "music_enabled", true))
 
+func _clean_exit_app() -> void:
+	if _is_exiting:
+		return
+	_is_exiting = true
+	_save_data()
+	AudioManager.set_app_suspended(true)
+	get_tree().paused = false
+	get_tree().quit()
+
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		match current_page:
-			GamePage.MODE_SELECT, GamePage.CHARACTERS, GamePage.UPGRADE, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS, GamePage.GAME_OVER:
-				_open_home_page()
-			GamePage.PLAYING:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_save_data()
+			AudioManager.set_app_suspended(true)
+			if current_page == GamePage.PLAYING:
 				_on_pause_pressed()
-			GamePage.PAUSED:
-				_on_resume_pressed()
-			GamePage.REVIVE:
-				_on_revive_declined()
+		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
+			_is_exiting = false
+			if current_page != GamePage.PAUSED:
+				get_tree().paused = false
+			AudioManager.set_app_suspended(false)
+			AudioManager.set_gameplay_intensity(current_page == GamePage.PLAYING or current_page == GamePage.INTRO)
+			_update_sky_backdrop_transform()
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			_clean_exit_app()
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			match current_page:
+				GamePage.MODE_SELECT, GamePage.CHARACTERS, GamePage.UPGRADE, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS, GamePage.GAME_OVER:
+					_open_home_page()
+				GamePage.HOME:
+					_open_welcome_page()
+				GamePage.WELCOME:
+					_clean_exit_app()
+				GamePage.INTRO:
+					_on_skip_intro_pressed()
+				GamePage.PLAYING:
+					_on_pause_pressed()
+				GamePage.PAUSED:
+					_on_resume_pressed()
+				GamePage.REVIVE:
+					_on_revive_declined()
 
 func _save_data() -> void:
 	var cfg := ConfigFile.new()
@@ -872,7 +1018,12 @@ func _save_data() -> void:
 	cfg.set_value("upgrades", "defense", upgrade_defense_lvl)
 	cfg.set_value("shop", "equipped_skin", equipped_skin)
 	cfg.set_value("shop", "equipped_weapon", equipped_weapon)
-	cfg.set_value("shop", "owned", owned_items)
+	var owned_keys := PackedStringArray()
+	for k_var: Variant in owned_items.keys():
+		var k_str: String = String(k_var)
+		if k_str != "char_werewolf" and bool(owned_items[k_var]):
+			owned_keys.append(k_str)
+	cfg.set_value("shop", "owned_keys", owned_keys)
 	cfg.set_value("rewards", "daily_day", daily_claimed_day)
 	cfg.set_value("settings", "quality_mode", quality_mode)
 	cfg.set_value("settings", "difficulty_mode", difficulty_mode)

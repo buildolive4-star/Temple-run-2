@@ -43,6 +43,8 @@ const ENV_MODEL_KEYWORDS: Array[String] = [
 	"goblin",
 	"wildfox",
 	"fox",
+	"werewolf",
+	"wolf",
 	"caps"
 ]
 
@@ -94,7 +96,7 @@ var _dust_mat: StandardMaterial3D
 var _dust_mesh: SphereMesh
 var _was_on_floor: bool = true
 
-# Powerup body energy effects (Shield dome + Magnet rings) & Golden Showcase Pedestal
+# Powerup body energy effects (Shield, Magnet, Turbo Boost, 2X Multiplier) & Golden Showcase Pedestal
 var _shield_aura: Node3D
 var _shield_ring_a: MeshInstance3D
 var _shield_ring_b: MeshInstance3D
@@ -102,10 +104,16 @@ var _magnet_aura: Node3D
 var _magnet_ring: MeshInstance3D
 var _magnet_orb_a: MeshInstance3D
 var _magnet_orb_b: MeshInstance3D
+var _boost_aura: Node3D
+var _boost_ring_a: MeshInstance3D
+var _boost_ring_b: MeshInstance3D
+var _mult_aura: Node3D
 var _showcase_pedestal: Node3D
 var _pedestal_ring: MeshInstance3D
 var _shield_visual_on: bool = false
 var _magnet_visual_on: bool = false
+var _boost_visual_on: bool = false
+var _mult_visual_on: bool = false
 var _aura_time: float = 0.0
 var _shield_burst_timer: float = 0.0
 
@@ -196,15 +204,6 @@ func _discover_characters() -> void:
 		["soldier"]
 	)
 
-	var werewolf_path: String = _find_model_by_keywords(
-		[
-			"res://Werewolf mode Emil Toranescu - Curse Of Strahd D&D 3d model_Clone1.glb",
-			"res://processed/models/werewolf.glb",
-			"res://Asset/Werewolf mode Emil Toranescu - Curse Of Strahd D&D 3d model_Clone1.glb"
-		],
-		["werewolf", "wolf"]
-	)
-
 	character_catalog.append({
 		"id": "explorer",
 		"name": "Explorer",
@@ -223,16 +222,6 @@ func _discover_characters() -> void:
 		"available": soldier_path != "",
 		"height": 1.90,
 		"accent": Color(0.32, 0.86, 0.48)
-	})
-
-	character_catalog.append({
-		"id": "werewolf",
-		"name": "Werewolf",
-		"title": "Shadow Beast",
-		"path": werewolf_path,
-		"available": werewolf_path != "",
-		"height": 2.08,
-		"accent": Color(0.96, 0.42, 0.28)
 	})
 
 func get_character_catalog() -> Array[Dictionary]:
@@ -561,18 +550,18 @@ func _build_fallback_explorer() -> void:
 	model_pivot.add_child(fallback_mesh)
 
 func _build_powerup_auras_and_pedestal() -> void:
-	# 1. Cyan Protective Shield Energy Bubble + Orbiting Rings
+	# 1. Sleek Translucent Cyan Protective Shield Forcefield + Razor-Slim Orbiting Energy Rings
 	_shield_aura = Node3D.new()
 	_shield_aura.visible = false
 	_shield_aura.position = Vector3(0.0, 0.98, 0.0)
 
 	var dome_mesh := SphereMesh.new()
-	dome_mesh.radius = 1.08
-	dome_mesh.height = 2.16
+	dome_mesh.radius = 1.06
+	dome_mesh.height = 2.12
 	dome_mesh.radial_segments = 16
 	dome_mesh.rings = 8
 	var dome_mat := StandardMaterial3D.new()
-	dome_mat.albedo_color = Color(0.18, 0.86, 1.0, 0.24)
+	dome_mat.albedo_color = Color(0.22, 0.90, 1.0, 0.14)
 	dome_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dome_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dome_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -583,12 +572,12 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_shield_aura.add_child(dome_mi)
 
 	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.96
-	ring_mesh.outer_radius = 1.06
-	ring_mesh.rings = 18
+	ring_mesh.inner_radius = 1.01
+	ring_mesh.outer_radius = 1.045
+	ring_mesh.rings = 20
 	ring_mesh.ring_segments = 6
 	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = Color(0.32, 0.96, 1.0, 0.85)
+	ring_mat.albedo_color = Color(0.40, 0.98, 1.0, 0.72)
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_shield_ring_a = MeshInstance3D.new()
@@ -611,12 +600,12 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_magnet_aura.position = Vector3(0.0, 1.02, 0.0)
 
 	var mag_ring_mesh := TorusMesh.new()
-	mag_ring_mesh.inner_radius = 0.84
-	mag_ring_mesh.outer_radius = 0.94
+	mag_ring_mesh.inner_radius = 0.88
+	mag_ring_mesh.outer_radius = 0.915
 	mag_ring_mesh.rings = 18
 	mag_ring_mesh.ring_segments = 6
 	var mag_mat := StandardMaterial3D.new()
-	mag_mat.albedo_color = Color(1.0, 0.78, 0.14, 0.86)
+	mag_mat.albedo_color = Color(1.0, 0.78, 0.14, 0.78)
 	mag_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mag_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_magnet_ring = MeshInstance3D.new()
@@ -626,30 +615,81 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_magnet_aura.add_child(_magnet_ring)
 
 	var orb_mesh := SphereMesh.new()
-	orb_mesh.radius = 0.14
-	orb_mesh.height = 0.28
+	orb_mesh.radius = 0.11
+	orb_mesh.height = 0.22
 	orb_mesh.radial_segments = 8
 	orb_mesh.rings = 4
 	var orb_mat := StandardMaterial3D.new()
-	orb_mat.albedo_color = Color(1.0, 0.26, 0.72, 0.92)
+	orb_mat.albedo_color = Color(1.0, 0.26, 0.72, 0.90)
 	orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_magnet_orb_a = MeshInstance3D.new()
 	_magnet_orb_a.mesh = orb_mesh
 	_magnet_orb_a.material_override = orb_mat
-	_magnet_orb_a.position = Vector3(0.95, 0.15, 0.0)
+	_magnet_orb_a.position = Vector3(0.92, 0.15, 0.0)
 	_magnet_orb_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magnet_aura.add_child(_magnet_orb_a)
 
 	_magnet_orb_b = MeshInstance3D.new()
 	_magnet_orb_b.mesh = orb_mesh
 	_magnet_orb_b.material_override = orb_mat
-	_magnet_orb_b.position = Vector3(-0.95, -0.15, 0.0)
+	_magnet_orb_b.position = Vector3(-0.92, -0.15, 0.0)
 	_magnet_orb_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magnet_aura.add_child(_magnet_orb_b)
 	add_child(_magnet_aura)
 
-	# 3. Glowing Circular Golden Pedestal (Character Select & Upgrade Showcase)
+	# 3. Turbo Speed Boost Golden Flame Rings
+	_boost_aura = Node3D.new()
+	_boost_aura.visible = false
+	_boost_aura.position = Vector3(0.0, 0.96, 0.0)
+	var boost_ring_mesh := TorusMesh.new()
+	boost_ring_mesh.inner_radius = 0.78
+	boost_ring_mesh.outer_radius = 0.83
+	boost_ring_mesh.rings = 18
+	boost_ring_mesh.ring_segments = 6
+	var boost_mat := StandardMaterial3D.new()
+	boost_mat.albedo_color = Color(1.0, 0.56, 0.10, 0.82)
+	boost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	boost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_boost_ring_a = MeshInstance3D.new()
+	_boost_ring_a.mesh = boost_ring_mesh
+	_boost_ring_a.material_override = boost_mat
+	_boost_ring_a.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	_boost_ring_a.position = Vector3(0.0, 0.0, 0.35)
+	_boost_ring_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_boost_aura.add_child(_boost_ring_a)
+
+	_boost_ring_b = MeshInstance3D.new()
+	_boost_ring_b.mesh = boost_ring_mesh
+	_boost_ring_b.material_override = boost_mat
+	_boost_ring_b.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	_boost_ring_b.position = Vector3(0.0, 0.0, 0.78)
+	_boost_ring_b.scale = Vector3(0.75, 0.75, 0.75)
+	_boost_ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_boost_aura.add_child(_boost_ring_b)
+	add_child(_boost_aura)
+
+	# 4. 2X Multiplier Emerald-Gold Crown Halo
+	_mult_aura = Node3D.new()
+	_mult_aura.visible = false
+	_mult_aura.position = Vector3(0.0, 2.08, 0.0)
+	var halo_mesh := TorusMesh.new()
+	halo_mesh.inner_radius = 0.34
+	halo_mesh.outer_radius = 0.39
+	halo_mesh.rings = 16
+	halo_mesh.ring_segments = 6
+	var halo_mat := StandardMaterial3D.new()
+	halo_mat.albedo_color = Color(0.24, 1.0, 0.54, 0.90)
+	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var halo_mi := MeshInstance3D.new()
+	halo_mi.mesh = halo_mesh
+	halo_mi.material_override = halo_mat
+	halo_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mult_aura.add_child(halo_mi)
+	add_child(_mult_aura)
+
+	# 5. Glowing Circular Golden Pedestal (Character Select & Upgrade Showcase)
 	_showcase_pedestal = Node3D.new()
 	_showcase_pedestal.visible = false
 	var disc := CylinderMesh.new()
@@ -692,13 +732,19 @@ func set_pedestal_visible(show_pedestal: bool) -> void:
 	if is_instance_valid(_showcase_pedestal):
 		_showcase_pedestal.visible = show_pedestal
 
-func set_powerup_visuals(shield_on: bool, magnet_on: bool) -> void:
+func set_powerup_visuals(shield_on: bool, magnet_on: bool, boost_on: bool = false, mult_on: bool = false) -> void:
 	_shield_visual_on = shield_on
 	_magnet_visual_on = magnet_on
+	_boost_visual_on = boost_on
+	_mult_visual_on = mult_on
 	if is_instance_valid(_shield_aura):
 		_shield_aura.visible = shield_on or (_shield_burst_timer > 0.0)
 	if is_instance_valid(_magnet_aura):
 		_magnet_aura.visible = magnet_on
+	if is_instance_valid(_boost_aura):
+		_boost_aura.visible = boost_on
+	if is_instance_valid(_mult_aura):
+		_mult_aura.visible = mult_on
 
 func trigger_shield_burst() -> void:
 	_shield_burst_timer = 0.45
@@ -1129,7 +1175,7 @@ func _update_powerup_auras(dt: float) -> void:
 		_magnet_aura.visible = _magnet_visual_on
 		if _magnet_visual_on:
 			_magnet_aura.rotation.y += dt * 5.2
-			var mp: float = 1.0 + sin(_aura_time * 8.5) * 0.08
+			var mp: float = 1.0 + sin(_aura_time * 8.5) * 0.06
 			_magnet_aura.scale = Vector3(mp, mp, mp)
 			if is_instance_valid(_magnet_ring):
 				_magnet_ring.rotation.x = sin(_aura_time * 4.5) * 0.45
@@ -1137,6 +1183,20 @@ func _update_powerup_auras(dt: float) -> void:
 				_magnet_orb_a.position.y = sin(_aura_time * 6.0) * 0.42
 			if is_instance_valid(_magnet_orb_b):
 				_magnet_orb_b.position.y = -sin(_aura_time * 6.0) * 0.42
+	if is_instance_valid(_boost_aura):
+		_boost_aura.visible = _boost_visual_on
+		if _boost_visual_on:
+			var bp: float = 1.0 + sin(_aura_time * 14.0) * 0.12
+			_boost_aura.scale = Vector3(bp, bp, 1.0)
+			if is_instance_valid(_boost_ring_a):
+				_boost_ring_a.rotation.z += dt * 9.0
+			if is_instance_valid(_boost_ring_b):
+				_boost_ring_b.rotation.z -= dt * 11.0
+	if is_instance_valid(_mult_aura):
+		_mult_aura.visible = _mult_visual_on
+		if _mult_visual_on:
+			_mult_aura.rotation.y += dt * 4.0
+			_mult_aura.position.y = 2.08 + sin(_aura_time * 5.5) * 0.08
 	if is_instance_valid(_showcase_pedestal) and _showcase_pedestal.visible:
 		if is_instance_valid(_pedestal_ring):
 			_pedestal_ring.rotation.y += dt * 1.4

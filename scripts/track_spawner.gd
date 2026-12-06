@@ -4,6 +4,8 @@ signal obstacle_hit
 signal coin_collected
 signal shield_collected
 signal magnet_collected
+signal boost_collected
+signal multiplier_collected
 signal environment_progress(loaded: int, total: int, label: String)
 
 const SEGMENT_LENGTH: float = 20.0
@@ -19,10 +21,12 @@ const ARCH_POOL_SIZE: int = 5
 const TORII_POOL_SIZE: int = 4
 const FIRE_POOL_SIZE: int = 3
 const CRYSTAL_POOL_SIZE: int = 3
-const FALLEN_TREE_POOL_SIZE: int = 2
+const ANCIENT_OBS_POOL_SIZE: int = 2
 const GOBLIN_POOL_SIZE: int = 3
 const SHIELD_POOL_SIZE: int = 2
 const MAGNET_POOL_SIZE: int = 2
+const BOOST_POOL_SIZE: int = 2
+const MULT_POOL_SIZE: int = 2
 const COIN_POOL_SIZE: int = 32
 
 const SEARCH_FOLDERS: Array[String] = [
@@ -43,16 +47,18 @@ var _intro_props: Array[Dictionary] = []
 var _intro_active: bool = false
 var _intro_elapsed: float = 0.0
 
-# 100% pre-allocated ZERO-GC runtime pools (NO Area3D, NO new(), NO queue_free() during gameplay!)
-var _hurdle_pool: Array[Dictionary] = []       # Twisted Tree (Clean Grounded Jump Log!)
-var _arch_pool: Array[Dictionary] = []         # Tree Arch (Slide Under!)
-var _torii_pool: Array[Dictionary] = []        # Japanese Torii Gate (Swipe OR Jump!)
-var _fire_pool: Array[Dictionary] = []         # Burning Chair (Jump OR Swipe — No Giant Smoke Cloud!)
-var _crystal_pool: Array[Dictionary] = []      # Rigged Pink Crystal (Swipe Dodge!)
-var _fallen_tree_pool: Array[Dictionary] = []  # Fallen Ancient Tree (Jump Over!)
-var _goblin_pool: Array[Dictionary] = []       # Rigged Running Goblin (Charges Forward — Swipe Dodge!)
-var _shield_pool: Array[Dictionary] = []       # Shield Powerup (caps_shild.glb)
-var _magnet_pool: Array[Dictionary] = []       # Coin Magnet Powerup (magnet.glb)
+# 100% pre-allocated ZERO-GC runtime pools
+var _hurdle_pool: Array[Dictionary] = []        # Twisted Tree (STRAIGHT UPRIGHT Jumpable Tree!)
+var _arch_pool: Array[Dictionary] = []          # Tree Arch (Slide Under!)
+var _torii_pool: Array[Dictionary] = []         # Japanese Torii Gate (Swipe OR Jump!)
+var _fire_pool: Array[Dictionary] = []          # Burning Chair (Jump OR Swipe — Clean Flames!)
+var _crystal_pool: Array[Dictionary] = []       # Rigged Pink Crystal (Swipe Dodge!)
+var _ancient_obs_pool: Array[Dictionary] = []   # Ancient Tree (STRAIGHT UPRIGHT Tall Tree — Swipe Dodge!)
+var _goblin_pool: Array[Dictionary] = []        # BIG 2.35m Rigged Charging Goblin (Swipe Dodge!)
+var _shield_pool: Array[Dictionary] = []        # Shield Powerup (caps_shild.glb)
+var _magnet_pool: Array[Dictionary] = []        # Coin Magnet Powerup (magnet.glb)
+var _boost_pool: Array[Dictionary] = []         # Turbo Speed Boost Powerup
+var _mult_pool: Array[Dictionary] = []          # 2X Score & Coin Multiplier Powerup
 
 # ALL 32 Spinning 3D Gold Coins rendered in ONE SINGLE GPU DRAW CALL via MultiMeshInstance3D!
 var _coin_mmi: MultiMeshInstance3D
@@ -64,12 +70,10 @@ var _hidden_xf := Transform3D(Basis.from_scale(Vector3(0.0001, 0.0001, 0.0001)),
 
 var _ancient_tree_meshes: Array[Dictionary] = []
 
-# Quality mode: 0 = Smooth, 1 = Balanced (Default), 2 = High
 var quality_mode: int = 1
 var _scenery_vis_range: float = 92.0
 var is_world_loaded: bool = false
 
-# Progressive frame-budgeted GLB loader
 var _load_step: int = 0
 var _load_timer: float = 0.0
 const TOTAL_LOAD_STEPS: int = 14
@@ -91,7 +95,10 @@ var mat_slide_warn: StandardMaterial3D
 var mat_torii_seal: StandardMaterial3D
 var mat_shield_glow: StandardMaterial3D
 var mat_magnet_glow: StandardMaterial3D
+var mat_boost_glow: StandardMaterial3D
+var mat_mult_glow: StandardMaterial3D
 var mat_goblin_skin: StandardMaterial3D
+var mat_goblin_ring: StandardMaterial3D
 
 # Shared reusable meshes & batched segment ArrayMeshes
 var mesh_road: BoxMesh
@@ -129,9 +136,11 @@ var mesh_crystal_ring: CylinderMesh
 var mesh_slide_warn_bar: BoxMesh
 var mesh_torii_seal_bar: BoxMesh
 var mesh_powerup_ring: TorusMesh
+var mesh_powerup_beam: CylinderMesh
 
 var _rng := RandomNumberGenerator.new()
 var _spawned_index: int = 0
+var _powerup_cycle: int = 0
 var _anim_time: float = 0.0
 
 func _ready() -> void:
@@ -147,21 +156,20 @@ func _ready() -> void:
 func set_quality_mode(mode: int) -> void:
 	quality_mode = clampi(mode, 0, 2)
 	match quality_mode:
-		0: _scenery_vis_range = 68.0
-		1: _scenery_vis_range = 90.0
-		_: _scenery_vis_range = 116.0
+		0: _scenery_vis_range = 72.0
+		1: _scenery_vis_range = 94.0
+		_: _scenery_vis_range = 118.0
 	if mat_stone_floor != null:
 		mat_stone_floor.normal_enabled = (quality_mode >= 2 and mat_stone_floor.normal_texture != null)
 	for mi: MeshInstance3D in scenery_meshes:
 		if is_instance_valid(mi):
 			mi.visibility_range_end = _scenery_vis_range
-	var mandir_range: float = maxf(_scenery_vis_range, 118.0)
+	var mandir_range: float = maxf(_scenery_vis_range, 122.0)
 	for mi: MeshInstance3D in mandir_meshes:
 		if is_instance_valid(mi):
 			mi.visibility_range_end = mandir_range
 
 func set_mode_theme(mode_id: int) -> void:
-	# 0 = Temple Run (Golden Ancient), 1 = Jungle Run (Lush Emerald), 2 = Sky Run (Celestial Azure)
 	match mode_id:
 		1:
 			mat_stone_floor.albedo_color = Color(0.84, 0.96, 0.80)
@@ -190,11 +198,22 @@ func trigger_intro_reveal() -> void:
 		if is_instance_valid(node):
 			var seg_idx: int = int(item["seg_idx"])
 			var side_idx: int = int(item["side_idx"])
-			item["delay"] = float(seg_idx) * 0.14 + float(side_idx) * 0.07
+			# Stagger from far jungle down toward hero so everything blooms right along the aerial tour!
+			item["delay"] = float(maxi(0, SEGMENT_COUNT - 1 - seg_idx)) * 0.22 + float(side_idx) * 0.10
 			node.scale = Vector3(0.01, 0.01, 0.01)
 	for gi: int in range(gates.size()):
 		if is_instance_valid(gates[gi]):
 			gates[gi].scale = Vector3(0.01, 0.01, 0.01)
+
+func finish_intro_reveal_immediately() -> void:
+	_intro_active = false
+	for item: Dictionary in _intro_props:
+		var node: Node3D = item["node"]
+		if is_instance_valid(node):
+			node.scale = item["base_scale"]
+	for g: Node3D in gates:
+		if is_instance_valid(g):
+			g.scale = Vector3.ONE
 
 func _update_intro_reveal(dt: float) -> void:
 	if not _intro_active:
@@ -206,34 +225,26 @@ func _update_intro_reveal(dt: float) -> void:
 		if not is_instance_valid(node):
 			continue
 		var d: float = float(item["delay"])
-		var t: float = clampf((_intro_elapsed - d) / 0.42, 0.0, 1.0)
+		var t: float = clampf((_intro_elapsed - d) / 0.52, 0.0, 1.0)
 		if t < 1.0:
 			all_done = false
-		# Smooth spring-out ease
 		var ease_t: float = 1.0 - pow(1.0 - t, 3.0)
-		var overshoot: float = 1.0 + sin(t * PI) * 0.09
+		var overshoot: float = 1.0 + sin(t * PI) * 0.08
 		var bs: Vector3 = item["base_scale"]
 		var s: float = maxf(0.01, ease_t * overshoot)
 		node.scale = bs * s
 
 	for gi: int in range(gates.size()):
 		if is_instance_valid(gates[gi]):
-			var gt: float = clampf((_intro_elapsed - 0.18 - float(gi) * 0.28) / 0.48, 0.0, 1.0)
+			var gt: float = clampf((_intro_elapsed - 0.12 - float(gi) * 0.30) / 0.56, 0.0, 1.0)
 			if gt < 1.0:
 				all_done = false
 			var ge: float = 1.0 - pow(1.0 - gt, 3.0)
 			var gs: float = maxf(0.01, ge)
 			gates[gi].scale = Vector3(gs, gs, gs)
 
-	if all_done or _intro_elapsed >= 1.75:
-		_intro_active = false
-		for item: Dictionary in _intro_props:
-			var node: Node3D = item["node"]
-			if is_instance_valid(node):
-				node.scale = item["base_scale"]
-		for g: Node3D in gates:
-			if is_instance_valid(g):
-				g.scale = Vector3.ONE
+	if all_done or _intro_elapsed >= 2.6:
+		finish_intro_reveal_immediately()
 
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
@@ -261,7 +272,7 @@ func _run_next_load_step() -> void:
 			environment_progress.emit(2, TOTAL_LOAD_STEPS, "Tree Arch Obstacle")
 		2:
 			_upgrade_twisted_tree_jump_pool()
-			environment_progress.emit(3, TOTAL_LOAD_STEPS, "Twisted Tree Obstacle")
+			environment_progress.emit(3, TOTAL_LOAD_STEPS, "Upright Twisted Trees")
 		3:
 			_setup_fire_animation_pool()
 			environment_progress.emit(4, TOTAL_LOAD_STEPS, "Blazing Chair Obstacle")
@@ -270,10 +281,10 @@ func _run_next_load_step() -> void:
 			environment_progress.emit(5, TOTAL_LOAD_STEPS, "Torii Gate Obstacle")
 		5:
 			_setup_goblin_obstacle_pool()
-			environment_progress.emit(6, TOTAL_LOAD_STEPS, "Rigged Goblin Enemy")
+			environment_progress.emit(6, TOTAL_LOAD_STEPS, "Giant Rigged Goblin")
 		6:
 			_setup_powerup_pools()
-			environment_progress.emit(7, TOTAL_LOAD_STEPS, "Shield & Magnet Powerups")
+			environment_progress.emit(7, TOTAL_LOAD_STEPS, "Shield, Magnet & Boosts")
 		7:
 			_setup_hindu_mandir_landmarks()
 			environment_progress.emit(8, TOTAL_LOAD_STEPS, "Hindu Mandir")
@@ -284,8 +295,8 @@ func _run_next_load_step() -> void:
 			_setup_pink_crystal_pool()
 			environment_progress.emit(10, TOTAL_LOAD_STEPS, "Rigged Pink Crystals")
 		10:
-			_setup_ancient_trees_and_fallen_pool()
-			environment_progress.emit(11, TOTAL_LOAD_STEPS, "Ancient Forest Trees")
+			_setup_ancient_trees_and_upright_pool()
+			environment_progress.emit(11, TOTAL_LOAD_STEPS, "Upright Ancient Trees")
 		11:
 			_attach_scenery_to_segments(
 				["res://as01_bambusa_golden_bamboo (1)-reduced.glb", "res://processed/models/golden_bamboo.glb"],
@@ -314,7 +325,7 @@ func _run_next_load_step() -> void:
 			)
 			is_world_loaded = true
 			reset_track()
-			environment_progress.emit(14, TOTAL_LOAD_STEPS, "World Ready!")
+			environment_progress.emit(14, TOTAL_LOAD_STEPS, "Jungle World Ready!")
 	_load_step += 1
 
 func _load_tex_safe(path: String) -> Texture2D:
@@ -419,18 +430,33 @@ func _create_materials() -> void:
 	mat_torii_seal.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_shield_glow = StandardMaterial3D.new()
-	mat_shield_glow.albedo_color = Color(0.20, 0.90, 1.0, 0.86)
+	mat_shield_glow.albedo_color = Color(0.20, 0.92, 1.0, 0.78)
 	mat_shield_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat_shield_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_magnet_glow = StandardMaterial3D.new()
-	mat_magnet_glow.albedo_color = Color(1.0, 0.30, 0.72, 0.86)
+	mat_magnet_glow.albedo_color = Color(1.0, 0.32, 0.76, 0.78)
 	mat_magnet_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat_magnet_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	mat_boost_glow = StandardMaterial3D.new()
+	mat_boost_glow.albedo_color = Color(1.0, 0.60, 0.08, 0.84)
+	mat_boost_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_boost_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	mat_mult_glow = StandardMaterial3D.new()
+	mat_mult_glow.albedo_color = Color(0.22, 0.98, 0.52, 0.84)
+	mat_mult_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_mult_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_goblin_skin = StandardMaterial3D.new()
 	mat_goblin_skin.albedo_color = Color(0.28, 0.64, 0.22)
 	mat_goblin_skin.roughness = 0.65
+
+	mat_goblin_ring = StandardMaterial3D.new()
+	mat_goblin_ring.albedo_color = Color(1.0, 0.22, 0.14, 0.62)
+	mat_goblin_ring.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_goblin_ring.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_gold_coin = StandardMaterial3D.new()
 	mat_gold_coin.albedo_color = Color(1.0, 0.82, 0.18)
@@ -536,10 +562,17 @@ func _create_shared_meshes() -> void:
 	mesh_torii_seal_bar.size = Vector3(1.95, 0.14, 0.14)
 
 	mesh_powerup_ring = TorusMesh.new()
-	mesh_powerup_ring.inner_radius = 0.62
-	mesh_powerup_ring.outer_radius = 0.74
+	mesh_powerup_ring.inner_radius = 0.78
+	mesh_powerup_ring.outer_radius = 0.92
 	mesh_powerup_ring.rings = 16
 	mesh_powerup_ring.ring_segments = 6
+
+	mesh_powerup_beam = CylinderMesh.new()
+	mesh_powerup_beam.top_radius = 0.14
+	mesh_powerup_beam.bottom_radius = 0.48
+	mesh_powerup_beam.height = 4.2
+	mesh_powerup_beam.radial_segments = 10
+	mesh_powerup_beam.rings = 1
 
 func _merge_parts(parts: Array[Dictionary]) -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -826,7 +859,7 @@ func _extract_normalized_meshes(model_path: String, target_height: float, center
 	root3d.queue_free()
 	return result
 
-func _attach_mesh_entries(parent: Node3D, mesh_set: Array[Dictionary], vis_range: float = 92.0) -> void:
+func _attach_mesh_entries(parent: Node3D, mesh_set: Array[Dictionary], vis_range: float = 94.0) -> void:
 	for md: Dictionary in mesh_set:
 		var mi := MeshInstance3D.new()
 		mi.mesh = md["mesh"]
@@ -883,11 +916,11 @@ func _upgrade_tree_arch_slide_pool() -> void:
 			holder.rotation_degrees.y = 90.0
 		holder.scale = Vector3(width_fix, 1.06, width_fix)
 		holder.position = Vector3(0.0, -0.04, 0.0)
-		_attach_mesh_entries(holder, raw_meshes, 92.0)
+		_attach_mesh_entries(holder, raw_meshes, 94.0)
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
-# 3. TWISTED TREE JUMP-OVER OBSTACLE (Tucked Root Base Underground -> Clean Natural Jump!)
+# 3. TWISTED TREE OBSTACLE — STANDING 100% STRAIGHT UPRIGHT (Jump Over OR Swipe!)
 # ---------------------------------------------------------------------------
 func _upgrade_twisted_tree_jump_pool() -> void:
 	var twist_path: String = _find_asset_path(
@@ -896,7 +929,8 @@ func _upgrade_twisted_tree_jump_pool() -> void:
 	)
 	if twist_path == "":
 		return
-	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(twist_path, 2.25, false, true)
+	# Stands 100% STRAIGHT UPRIGHT (compact 1.22m jumpable bonsai/gnarled tree!)
+	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(twist_path, 1.22, false, true)
 	if raw_meshes.is_empty():
 		return
 
@@ -904,15 +938,14 @@ func _upgrade_twisted_tree_jump_pool() -> void:
 		var visual: Node3D = entry["visual"]
 		_clear_children(visual)
 		var holder := Node3D.new()
-		# Tilt & sink root disk cleanly below the road surface (y = -0.26) so ONLY the gnarly trunk & foliage arch across the lane!
-		holder.rotation_degrees = Vector3(10.0, 18.0, 68.0)
-		holder.scale = Vector3(0.88, 0.88, 0.88)
-		holder.position = Vector3(0.95, -0.18, 0.0)
-		_attach_mesh_entries(holder, raw_meshes, 90.0)
+		holder.rotation_degrees = Vector3.ZERO
+		holder.scale = Vector3.ONE
+		holder.position = Vector3(0.0, -0.04, 0.0)
+		_attach_mesh_entries(holder, raw_meshes, 92.0)
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
-# 4. BURNING CHAIR JUMP-OR-SWIPE OBSTACLE (Fixed Giant Smoke Cloud + Jumpable 1.15m Height!)
+# 4. BURNING CHAIR JUMP-OR-SWIPE OBSTACLE (No Giant Smoke Cloud!)
 # ---------------------------------------------------------------------------
 func _setup_fire_animation_pool() -> void:
 	var fire_path: String = _find_asset_path(
@@ -948,12 +981,9 @@ func _setup_fire_animation_pool() -> void:
 				var visible_meshes: Array[MeshInstance3D] = []
 				for m: MeshInstance3D in all_meshes:
 					var mlow: String = m.name.to_lower()
-					# Hide ugly square floor plane!
 					if mlow.begins_with("plane"):
 						m.visible = false
 						continue
-					# CRITICAL FIX: Hide ALL giant sky-filling smoke spheres (Sphere_000..011)!
-					# Keep ONLY the compact inner flame spheres (Sphere_012..015) right over the chair!
 					if mlow.contains("sphere"):
 						var keep_tight_flame: bool = (
 							mlow.contains("015") or mlow.contains("014") or mlow.contains("013") or mlow.contains("012")
@@ -964,13 +994,12 @@ func _setup_fire_animation_pool() -> void:
 					else:
 						core_meshes.append(m)
 					m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					m.visibility_range_end = 90.0
+					m.visibility_range_end = 92.0
 					visible_meshes.append(m)
 
 				var ref_meshes: Array[MeshInstance3D] = core_meshes if not core_meshes.is_empty() else visible_meshes
 				if not ref_meshes.is_empty():
 					var core_aabb: AABB = _compute_combined_aabb(root3d, ref_meshes)
-					# Jumpable 1.15m tall blazing chair!
 					var s_h: float = 1.15 / maxf(core_aabb.size.y, 0.01)
 					var horiz_max: float = maxf(core_aabb.size.x, core_aabb.size.z)
 					var s_w: float = 1.45 / maxf(horiz_max, 0.01)
@@ -994,7 +1023,6 @@ func _setup_fire_animation_pool() -> void:
 
 					skel = _find_skeleton(root3d)
 					pivot.add_child(root3d)
-					# Crisp blazing ember flame glow on the burning chair seat!
 					pivot.add_child(_make_mesh(mesh_flame_orb, mat_ember, Vector3(0.0, 0.92, 0.0)))
 				else:
 					root3d.queue_free()
@@ -1073,7 +1101,6 @@ func _upgrade_torii_gate_dodge_pool() -> void:
 	for entry: Dictionary in _torii_pool:
 		var visual: Node3D = entry["visual"]
 		_clear_children(visual)
-		# Jumpable lower crimson seal bar (y = 0.68m) — players can Swipe around OR Jump right over!
 		visual.add_child(_make_mesh(mesh_torii_seal_bar, mat_torii_seal, Vector3(0.0, 0.68, 0.0)))
 		var holder := Node3D.new()
 		if rotate_90:
@@ -1083,7 +1110,7 @@ func _upgrade_torii_gate_dodge_pool() -> void:
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
-# 6. RIGGED RUNNING FANTASY GOBLIN OBSTACLE (fantasy goblin 3d model_Clone1-reduced.glb)
+# 6. BIG 2.35M RIGGED RUNNING FANTASY GOBLIN OBSTACLE
 # ---------------------------------------------------------------------------
 func _setup_goblin_obstacle_pool() -> void:
 	var goblin_path: String = _find_asset_path(
@@ -1117,15 +1144,15 @@ func _setup_goblin_obstacle_pool() -> void:
 				_collect_meshes(root3d, meshes)
 				if not meshes.is_empty():
 					var aabb: AABB = _compute_combined_aabb(root3d, meshes)
-					var s: float = clampf(1.55 / maxf(aabb.size.y, 0.01), 0.005, 500.0)
+					# BIG, IMPOSING 2.35m tall Giant Goblin!
+					var s: float = clampf(2.35 / maxf(aabb.size.y, 0.01), 0.005, 500.0)
 					root3d.scale = Vector3(s, s, s)
 					var c: Vector3 = aabb.get_center()
 					root3d.position = Vector3(-c.x * s, -aabb.position.y * s, -c.z * s)
-					# Face +Z (charging straight TOWARD the player!)
 					root3d.rotation_degrees.y = 0.0
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 90.0
+						m.visibility_range_end = 96.0
 
 					skel = _find_skeleton(root3d)
 					var anim_p: AnimationPlayer = _find_animation_player(root3d)
@@ -1143,18 +1170,24 @@ func _setup_goblin_obstacle_pool() -> void:
 							var k: String = ""
 							var is_l: bool = low.contains("left") or low.begins_with("l_") or low.ends_with("_l") or low.ends_with(".l")
 							var is_r: bool = low.contains("right") or low.begins_with("r_") or low.ends_with("_r") or low.ends_with(".r")
-							if is_l and (low.contains("thigh") or low.contains("upleg") or low.contains("upperleg")):
+							if is_l and (low.contains("upleg") or low.contains("thigh") or low.contains("upperleg")):
 								k = "l_thigh"
-							elif is_r and (low.contains("thigh") or low.contains("upleg") or low.contains("upperleg")):
+							elif is_r and (low.contains("upleg") or low.contains("thigh") or low.contains("upperleg")):
 								k = "r_thigh"
 							elif is_l and (low.contains("calf") or low.contains("shin") or (low.contains("leg") and not low.contains("up"))):
 								k = "l_calf"
 							elif is_r and (low.contains("calf") or low.contains("shin") or (low.contains("leg") and not low.contains("up"))):
 								k = "r_calf"
-							elif is_l and (low.contains("arm") and not low.contains("fore")):
+							elif is_l and low.contains("forearm"):
+								k = "l_forearm"
+							elif is_r and low.contains("forearm"):
+								k = "r_forearm"
+							elif is_l and low.contains("arm") and not low.contains("fore"):
 								k = "l_arm"
-							elif is_r and (low.contains("arm") and not low.contains("fore")):
+							elif is_r and low.contains("arm") and not low.contains("fore"):
 								k = "r_arm"
+							elif low.contains("head") and not low.contains("top") and not bone_map.has("head"):
+								k = "head"
 							elif low.contains("spine") and not bone_map.has("spine"):
 								k = "spine"
 							if k != "" and not bone_map.has(k):
@@ -1171,6 +1204,8 @@ func _setup_goblin_obstacle_pool() -> void:
 		else:
 			_build_fallback_goblin(pivot)
 
+		# Crimson danger ground ring beneath the Giant Goblin!
+		root.add_child(_make_mesh(mesh_crystal_ring, mat_goblin_ring, Vector3(0.0, 0.03, 0.0)))
 		root.add_child(pivot)
 		add_child(root)
 		_goblin_pool.append({
@@ -1187,27 +1222,27 @@ func _setup_goblin_obstacle_pool() -> void:
 
 func _build_fallback_goblin(pivot: Node3D) -> void:
 	var cap := CapsuleMesh.new()
-	cap.radius = 0.36
-	cap.height = 0.95
-	pivot.add_child(_make_mesh(cap, mat_goblin_skin, Vector3(0.0, 0.72, 0.0)))
+	cap.radius = 0.52
+	cap.height = 1.40
+	pivot.add_child(_make_mesh(cap, mat_goblin_skin, Vector3(0.0, 1.15, 0.0)))
 	var eye := SphereMesh.new()
-	eye.radius = 0.12
-	eye.height = 0.24
-	pivot.add_child(_make_mesh(eye, mat_ember, Vector3(0.0, 1.24, 0.28)))
+	eye.radius = 0.16
+	eye.height = 0.32
+	pivot.add_child(_make_mesh(eye, mat_ember, Vector3(0.0, 1.92, 0.38)))
 
 func _animate_active_goblins(t: float) -> void:
 	for entry: Dictionary in _goblin_pool:
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
-		if not is_instance_valid(n) or n.position.z < -48.0 or n.position.z > 6.0:
+		if not is_instance_valid(n) or n.position.z < -56.0 or n.position.z > 6.0:
 			continue
 		var ph: float = float(entry["phase"])
 		var pivot: Node3D = entry["pivot"]
-		var s: float = sin(t * 12.0 + ph)
-		var c: float = cos(t * 12.0 + ph)
-		pivot.position.y = absf(s) * 0.14
-		pivot.rotation.z = s * 0.08
+		var s: float = sin(t * 11.5 + ph)
+		var c: float = cos(t * 11.5 + ph)
+		pivot.position.y = absf(s) * 0.16
+		pivot.rotation.z = s * 0.07
 		if not bool(entry["has_baked_anim"]):
 			var skel: Skeleton3D = entry["skeleton"]
 			if skel != null:
@@ -1220,38 +1255,43 @@ func _animate_active_goblins(t: float) -> void:
 					var ib: Basis = irests[k]
 					var ang: float = 0.0
 					match k:
-						"spine": ang = 0.22 + s * 0.08
-						"l_thigh": ang = -s * 0.90
-						"r_thigh": ang = s * 0.90
-						"l_calf": ang = maxf(0.10, c * 1.10)
-						"r_calf": ang = maxf(0.10, -c * 1.10)
-						"l_arm": ang = s * 0.95 - 0.55
-						"r_arm": ang = -s * 0.95 - 0.55
+						"spine": ang = 0.24 + s * 0.08
+						"head": ang = -0.18 + s * 0.10
+						"l_thigh": ang = -s * 0.88
+						"r_thigh": ang = s * 0.88
+						"l_calf": ang = maxf(0.12, c * 1.15)
+						"r_calf": ang = maxf(0.12, -c * 1.15)
+						"l_arm": ang = s * 0.92 - 0.65
+						"r_arm": ang = -s * 0.92 - 0.65
+						"l_forearm": ang = -0.85
+						"r_forearm": ang = -0.85
 					var ax: Vector3 = (ib * Vector3(1.0, 0.0, 0.0)).normalized()
 					skel.set_bone_pose_rotation(bi, (rq * Quaternion(ax, ang)).normalized())
 
 # ---------------------------------------------------------------------------
-# 7. SHIELD (caps_shild.glb) & MAGNET (magnet.glb) POWERUP POOLS
+# 7. FOUR HIGH-VISIBILITY POWERUP POOLS (Shield, Magnet, Turbo Boost, 2X Multiplier!)
 # ---------------------------------------------------------------------------
 func _setup_powerup_pools() -> void:
+	# 1. SHIELD (caps_shild.glb) — 1.45m glowing shield + vertical cyan beacon!
 	var shield_path: String = _find_asset_path(
 		["res://caps_shild.glb", "res://processed/models/caps_shild.glb"],
 		["caps_shild", "shild", "shield"]
 	)
-	var shield_meshes: Array[Dictionary] = _extract_normalized_meshes(shield_path, 1.05, true, false)
+	var shield_meshes: Array[Dictionary] = _extract_normalized_meshes(shield_path, 1.45, true, false)
 	for i: int in range(SHIELD_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
+		root.add_child(_make_mesh(mesh_powerup_beam, mat_shield_glow, Vector3(0.0, 2.1, 0.0)))
 		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 1.25, 0.0)
+		pivot.position = Vector3(0.0, 1.35, 0.0)
 		if not shield_meshes.is_empty():
-			_attach_mesh_entries(pivot, shield_meshes, 88.0)
+			_attach_mesh_entries(pivot, shield_meshes, 96.0)
 		else:
 			var disc := CylinderMesh.new()
-			disc.top_radius = 0.52
-			disc.bottom_radius = 0.52
-			disc.height = 0.14
+			disc.top_radius = 0.65
+			disc.bottom_radius = 0.65
+			disc.height = 0.18
 			pivot.add_child(_make_mesh(disc, mat_shield_glow, Vector3.ZERO, Vector3(90.0, 0.0, 0.0)))
 		var aura_ring := _make_mesh(mesh_powerup_ring, mat_shield_glow, Vector3.ZERO)
 		pivot.add_child(aura_ring)
@@ -1259,22 +1299,24 @@ func _setup_powerup_pools() -> void:
 		add_child(root)
 		_shield_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 2.0, "active": false})
 
+	# 2. MAGNET (magnet.glb) — 1.45m glowing magnet + vertical magenta beacon!
 	var magnet_path: String = _find_asset_path(
 		["res://magnet.glb", "res://processed/models/magnet.glb"],
 		["magnet"]
 	)
-	var magnet_meshes: Array[Dictionary] = _extract_normalized_meshes(magnet_path, 1.05, true, false)
+	var magnet_meshes: Array[Dictionary] = _extract_normalized_meshes(magnet_path, 1.45, true, false)
 	for i: int in range(MAGNET_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
+		root.add_child(_make_mesh(mesh_powerup_beam, mat_magnet_glow, Vector3(0.0, 2.1, 0.0)))
 		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 1.25, 0.0)
+		pivot.position = Vector3(0.0, 1.35, 0.0)
 		if not magnet_meshes.is_empty():
-			_attach_mesh_entries(pivot, magnet_meshes, 88.0)
+			_attach_mesh_entries(pivot, magnet_meshes, 96.0)
 		else:
 			var mag_box := BoxMesh.new()
-			mag_box.size = Vector3(0.75, 0.75, 0.28)
+			mag_box.size = Vector3(0.85, 0.85, 0.30)
 			pivot.add_child(_make_mesh(mag_box, mat_magnet_glow, Vector3.ZERO))
 		var aura_ring := _make_mesh(mesh_powerup_ring, mat_magnet_glow, Vector3.ZERO)
 		pivot.add_child(aura_ring)
@@ -1282,17 +1324,58 @@ func _setup_powerup_pools() -> void:
 		add_child(root)
 		_magnet_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 2.3, "active": false})
 
+	# 3. TURBO SPEED BOOST (Blazing Orange-Gold Energy Prism + Vertical Beacon!)
+	var boost_prism := CylinderMesh.new()
+	boost_prism.top_radius = 0.06
+	boost_prism.bottom_radius = 0.56
+	boost_prism.height = 1.25
+	boost_prism.radial_segments = 6
+	for i: int in range(BOOST_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		root.add_child(_make_mesh(mesh_powerup_beam, mat_boost_glow, Vector3(0.0, 2.1, 0.0)))
+		var pivot := Node3D.new()
+		pivot.position = Vector3(0.0, 1.35, 0.0)
+		pivot.add_child(_make_mesh(boost_prism, mat_ember, Vector3(0.0, 0.15, 0.0)))
+		pivot.add_child(_make_mesh(boost_prism, mat_gold_coin, Vector3(0.0, -0.15, 0.0), Vector3(180.0, 0.0, 0.0)))
+		var aura_ring := _make_mesh(mesh_powerup_ring, mat_boost_glow, Vector3.ZERO)
+		pivot.add_child(aura_ring)
+		root.add_child(pivot)
+		add_child(root)
+		_boost_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 1.8, "active": false})
+
+	# 4. 2X SCORE & COIN MULTIPLIER (Emerald-Gold Relic Star + Vertical Beacon!)
+	var mult_gem := SphereMesh.new()
+	mult_gem.radius = 0.56
+	mult_gem.height = 1.12
+	mult_gem.radial_segments = 8
+	mult_gem.rings = 4
+	for i: int in range(MULT_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		root.add_child(_make_mesh(mesh_powerup_beam, mat_mult_glow, Vector3(0.0, 2.1, 0.0)))
+		var pivot := Node3D.new()
+		pivot.position = Vector3(0.0, 1.35, 0.0)
+		pivot.add_child(_make_mesh(mult_gem, mat_mult_glow, Vector3.ZERO))
+		var aura_ring := _make_mesh(mesh_powerup_ring, mat_gold_coin, Vector3.ZERO)
+		pivot.add_child(aura_ring)
+		root.add_child(pivot)
+		add_child(root)
+		_mult_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 2.1, "active": false})
+
 func _animate_active_powerups(t: float, dt: float) -> void:
-	for pool: Array[Dictionary] in [_shield_pool, _magnet_pool]:
+	for pool: Array[Dictionary] in [_shield_pool, _magnet_pool, _boost_pool, _mult_pool]:
 		for entry: Dictionary in pool:
 			if not bool(entry["active"]):
 				continue
 			var pivot: Node3D = entry["pivot"]
 			var ring: MeshInstance3D = entry["ring"]
 			var ph: float = float(entry["phase"])
-			pivot.rotation.y += dt * 3.2
-			pivot.position.y = 1.25 + sin(t * 4.5 + ph) * 0.16
-			ring.rotation.x += dt * 2.4
+			pivot.rotation.y += dt * 3.4
+			pivot.position.y = 1.35 + sin(t * 4.5 + ph) * 0.18
+			ring.rotation.x += dt * 2.6
 
 # ---------------------------------------------------------------------------
 # 8. GIANT ANCIENT DEMON TEMPLE GATE & GRAND HINDU MANDIR LANDMARKS
@@ -1332,7 +1415,7 @@ func _setup_temple_gates() -> void:
 					root3d.position = Vector3(-c.x * s, -aabb.position.y * s - 0.18, -c.z * s)
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 122.0
+						m.visibility_range_end = 132.0
 					align_pivot.add_child(root3d)
 					gate_holder.add_child(align_pivot)
 				else:
@@ -1367,7 +1450,7 @@ func _setup_hindu_mandir_landmarks() -> void:
 	if mesh_set.is_empty():
 		return
 
-	var vis_end: float = maxf(_scenery_vis_range, 118.0)
+	var vis_end: float = maxf(_scenery_vis_range, 122.0)
 	for seg_idx: int in [1, 4]:
 		if seg_idx < 0 or seg_idx >= segment_scenery_holders.size():
 			continue
@@ -1395,7 +1478,7 @@ func _setup_hindu_mandir_landmarks() -> void:
 			side_i += 1
 
 # ---------------------------------------------------------------------------
-# 9. SEGMENT-ATTACHED SCENERY + ANCIENT TREES + FALLEN TREE POOL
+# 9. SEGMENT-ATTACHED SCENERY + UPRIGHT ANCIENT TREE OBSTACLE POOL
 # ---------------------------------------------------------------------------
 func _attach_mesh_set_to_segments(
 	mesh_set: Array[Dictionary],
@@ -1459,7 +1542,7 @@ func _attach_scenery_to_segments(
 	var mesh_set: Array[Dictionary] = _extract_normalized_meshes(model_path, target_height, false, force_alpha_scissor)
 	_attach_mesh_set_to_segments(mesh_set, seg_indices, min_x, max_x, base_y, min_scale, max_scale, face_inward, per_side)
 
-func _setup_ancient_trees_and_fallen_pool() -> void:
+func _setup_ancient_trees_and_upright_pool() -> void:
 	var tree_path: String = _find_asset_path(
 		["res://ancient tree 3d model-reduced (1)-reduced.glb", "res://processed/models/ancient_tree.glb"],
 		["ancient tree", "ancient_tree"],
@@ -1468,30 +1551,33 @@ func _setup_ancient_trees_and_fallen_pool() -> void:
 	_ancient_tree_meshes = _extract_normalized_meshes(tree_path, 10.2, false, true)
 	if not _ancient_tree_meshes.is_empty():
 		_attach_mesh_set_to_segments(_ancient_tree_meshes, [0, 3, 5], 9.8, 12.6, -0.35, 0.88, 1.14, false, 1)
-	_build_fallen_tree_obstacle_pool()
+	_build_upright_ancient_tree_obstacle_pool()
 
-func _build_fallen_tree_obstacle_pool() -> void:
-	for i: int in range(FALLEN_TREE_POOL_SIZE):
+func _build_upright_ancient_tree_obstacle_pool() -> void:
+	for i: int in range(ANCIENT_OBS_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
 
 		var visual := Node3D.new()
 		if not _ancient_tree_meshes.is_empty():
-			var fallen_pivot := Node3D.new()
-			fallen_pivot.scale = Vector3(0.30, 0.30, 0.30)
-			_attach_mesh_entries(fallen_pivot, _ancient_tree_meshes, 88.0)
-			visual.add_child(fallen_pivot)
+			# Stands 100% STRAIGHT UPRIGHT (~3.85m tall) right in the lane — Swipe Left/Right to dodge!
+			var upright_pivot := Node3D.new()
+			upright_pivot.scale = Vector3(0.38, 0.38, 0.38)
+			upright_pivot.position = Vector3(0.0, -0.05, 0.0)
+			upright_pivot.rotation_degrees = Vector3.ZERO
+			_attach_mesh_entries(upright_pivot, _ancient_tree_meshes, 94.0)
+			visual.add_child(upright_pivot)
 		else:
-			var log_mesh := CylinderMesh.new()
-			log_mesh.top_radius = 0.36
-			log_mesh.bottom_radius = 0.44
-			log_mesh.height = 2.6
-			visual.add_child(_make_mesh(log_mesh, mat_wood_beam, Vector3(0.0, 0.42, 0.0), Vector3(0.0, 0.0, 90.0)))
+			var trunk := CylinderMesh.new()
+			trunk.top_radius = 0.42
+			trunk.bottom_radius = 0.56
+			trunk.height = 3.6
+			visual.add_child(_make_mesh(trunk, mat_wood_beam, Vector3(0.0, 1.8, 0.0)))
 
 		root.add_child(visual)
 		add_child(root)
-		_fallen_tree_pool.append({"node": root, "visual": visual, "active": false})
+		_ancient_obs_pool.append({"node": root, "visual": visual, "active": false})
 
 # ---------------------------------------------------------------------------
 # 10. RIGGED PINK CRYSTAL OBSTACLE POOL
@@ -1535,7 +1621,7 @@ func _setup_pink_crystal_pool() -> void:
 					root3d.position = Vector3(-c.x * s, -aabb.position.y * s, -c.z * s)
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 90.0
+						m.visibility_range_end = 92.0
 
 					skel = _find_skeleton(root3d)
 					var anim_p: AnimationPlayer = _find_animation_player(root3d)
@@ -1628,7 +1714,7 @@ func _deactivate_pool(pool: Array[Dictionary]) -> void:
 			n.position = Vector3(0.0, -40.0, 40.0)
 
 func clear_obstacles_near_player() -> void:
-	for pool: Array[Dictionary] in [_hurdle_pool, _arch_pool, _torii_pool, _crystal_pool, _fallen_tree_pool, _goblin_pool]:
+	for pool: Array[Dictionary] in [_hurdle_pool, _arch_pool, _torii_pool, _crystal_pool, _ancient_obs_pool, _goblin_pool]:
 		for entry: Dictionary in pool:
 			if bool(entry["active"]):
 				var n: Node3D = entry["node"]
@@ -1648,10 +1734,12 @@ func reset_track() -> void:
 	_deactivate_pool(_arch_pool)
 	_deactivate_pool(_torii_pool)
 	_deactivate_pool(_crystal_pool)
-	_deactivate_pool(_fallen_tree_pool)
+	_deactivate_pool(_ancient_obs_pool)
 	_deactivate_pool(_goblin_pool)
 	_deactivate_pool(_shield_pool)
 	_deactivate_pool(_magnet_pool)
+	_deactivate_pool(_boost_pool)
+	_deactivate_pool(_mult_pool)
 
 	if is_instance_valid(_coin_mmi) and _coin_mmi.multimesh != null:
 		var mm: MultiMesh = _coin_mmi.multimesh
@@ -1668,6 +1756,7 @@ func reset_track() -> void:
 			n.position = Vector3(0.0, -40.0, 40.0)
 
 	_spawned_index = 0
+	_powerup_cycle = 0
 	for i: int in range(segments.size()):
 		var z_pos: float = -float(i) * SEGMENT_LENGTH
 		segments[i].position = Vector3(0.0, 0.0, z_pos)
@@ -1699,18 +1788,18 @@ func _try_activate_fire_obstacle(lane: int, z_pos: float) -> bool:
 			return true
 	return false
 
-func _try_activate_fallen_tree_obstacle(lane: int, z_pos: float) -> bool:
+func _try_activate_upright_ancient_tree(lane: int, z_pos: float) -> bool:
 	if _ancient_tree_meshes.is_empty():
 		return false
-	for entry: Dictionary in _fallen_tree_pool:
+	for entry: Dictionary in _ancient_obs_pool:
 		if not bool(entry["active"]):
 			entry["active"] = true
 			var n: Node3D = entry["node"]
 			var visual: Node3D = entry["visual"]
-			var side_sign: float = -1.0 if lane <= 0 else 1.0
 			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
-			visual.position = Vector3(side_sign * 1.55, 0.35, 0.0)
-			visual.rotation_degrees = Vector3(0.0, 0.0, side_sign * 84.0)
+			# Stands 100% STRAIGHT UPRIGHT in the lane!
+			visual.position = Vector3.ZERO
+			visual.rotation_degrees = Vector3(0.0, _rng.randf_range(0.0, 360.0), 0.0)
 			n.visible = true
 			return true
 	return false
@@ -1732,34 +1821,32 @@ func _populate_segment(z_center: float) -> void:
 	var blocked_lane: int = _rng.randi_range(-1, 1)
 	var is_jumpable: bool = false
 
-	# Periodic Fallen Ancient Tree jump event
+	# Periodic Upright Tall Ancient Tree obstacle (Swipe Dodge!)
 	if _spawned_index >= 5 and (_spawned_index % 8 == 5):
-		var edge_lane: int = -1 if _rng.randf() < 0.5 else 1
-		if _try_activate_fallen_tree_obstacle(edge_lane, z_center):
-			blocked_lane = edge_lane
-			is_jumpable = true
+		if _try_activate_upright_ancient_tree(blocked_lane, z_center):
+			is_jumpable = false
 		else:
 			_try_activate_pool(_hurdle_pool, blocked_lane, z_center)
 			is_jumpable = true
 	else:
 		var roll: float = _rng.randf()
-		if roll < 0.19:
+		if roll < 0.18:
 			# 1. Tree Arch -> Slide Under!
 			_try_activate_pool(_arch_pool, blocked_lane, z_center)
 			is_jumpable = false
-		elif roll < 0.38:
-			# 2. Twisted Tree -> Jump Over!
+		elif roll < 0.36:
+			# 2. Upright Twisted Tree -> Jump Over OR Swipe!
 			_try_activate_pool(_hurdle_pool, blocked_lane, z_center)
 			is_jumpable = true
-		elif roll < 0.54 and _try_activate_fire_obstacle(blocked_lane, z_center):
+		elif roll < 0.52 and _try_activate_fire_obstacle(blocked_lane, z_center):
 			# 3. Blazing Chair -> Jump Over OR Swipe!
 			is_jumpable = true
-		elif roll < 0.70:
+		elif roll < 0.68:
 			# 4. Japanese Torii Gate -> Swipe OR Jump Over!
 			_try_activate_pool(_torii_pool, blocked_lane, z_center)
 			is_jumpable = true
 		elif roll < 0.85 and _try_activate_pool(_goblin_pool, blocked_lane, z_center - 4.0):
-			# 5. Rigged Charging Goblin -> Switch Path!
+			# 5. BIG 2.35m Rigged Charging Goblin -> Switch Path!
 			is_jumpable = false
 		elif _try_activate_pool(_crystal_pool, blocked_lane, z_center):
 			# 6. Rigged Pink Crystal -> Swipe Dodge!
@@ -1768,16 +1855,18 @@ func _populate_segment(z_center: float) -> void:
 			_try_activate_pool(_torii_pool, blocked_lane, z_center)
 			is_jumpable = true
 
-	# Spawn Shield or Magnet powerup periodically on an open lane!
+	# Frequent, high-visibility Powerups (Shield -> Magnet -> Turbo Boost -> 2X Multiplier!)
 	var powerup_lane: int = -99
-	if _spawned_index >= 3 and (_spawned_index % 6 == 3):
+	if _spawned_index >= 2 and (_spawned_index % 3 == 2):
 		powerup_lane = blocked_lane
 		while powerup_lane == blocked_lane:
 			powerup_lane = _rng.randi_range(-1, 1)
-		if (_spawned_index / 6) % 2 == 0:
-			_try_activate_pool(_shield_pool, powerup_lane, z_center + 2.0)
-		else:
-			_try_activate_pool(_magnet_pool, powerup_lane, z_center + 2.0)
+		match _powerup_cycle % 4:
+			0: _try_activate_pool(_shield_pool, powerup_lane, z_center + 2.5)
+			1: _try_activate_pool(_magnet_pool, powerup_lane, z_center + 2.5)
+			2: _try_activate_pool(_boost_pool, powerup_lane, z_center + 2.5)
+			_: _try_activate_pool(_mult_pool, powerup_lane, z_center + 2.5)
+		_powerup_cycle += 1
 
 	# Gentle secondary obstacle later in the run (always leaves at least 1 clear lane!)
 	if _spawned_index > 14 and _rng.randf() < 0.22:
@@ -1802,11 +1891,12 @@ func _populate_segment(z_center: float) -> void:
 			cy = 2.25 if (step == 1 or step == 2) else 1.50
 		_activate_coin(coin_lane, cy, cz)
 
-func advance_track(delta: float, speed: float, player_pos: Vector3, player_sliding: bool, shield_active: bool = false, magnet_active: bool = false) -> void:
+func advance_track(delta: float, speed: float, player_pos: Vector3, player_sliding: bool, shield_active: bool = false, magnet_active: bool = false, boost_active: bool = false) -> void:
 	var dz: float = speed * delta
 	var px: float = player_pos.x
 	var py: float = player_pos.y
 	var hit_detected: bool = false
+	var smash_through: bool = shield_active or boost_active
 
 	# 1. Scroll & recycle 6 segments
 	var min_z: float = 0.0
@@ -1835,7 +1925,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 				g.position.z = next_gz
 				farthest_gate_z = next_gz
 
-	# 3. Twisted Tree Hurdles (Jump Over!)
+	# 3. Upright Twisted Tree (Jump Over OR Swipe!)
 	for entry: Dictionary in _hurdle_pool:
 		if not bool(entry["active"]):
 			continue
@@ -1845,14 +1935,17 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif not hit_detected and absf(oz) < 0.56 and absf(n.position.x - px) < 0.94 and py < 0.68:
-			hit_detected = true
-			if shield_active:
+		elif absf(oz) < 0.56 and absf(n.position.x - px) < 0.90 and py < 0.78:
+			if smash_through:
 				entry["active"] = false
 				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
 
-	# 4. Fallen Ancient Trees (Jump Over!)
-	for entry: Dictionary in _fallen_tree_pool:
+	# 4. Upright Tall Ancient Tree (Swipe Left/Right to Dodge!)
+	for entry: Dictionary in _ancient_obs_pool:
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
@@ -1861,11 +1954,14 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif not hit_detected and absf(oz) < 0.56 and absf(n.position.x - px) < 0.94 and py < 0.68:
-			hit_detected = true
-			if shield_active:
+		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.90 and py < 2.35:
+			if smash_through:
 				entry["active"] = false
 				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
 
 	# 5. Tree Arches (Slide Under!)
 	for entry: Dictionary in _arch_pool:
@@ -1877,11 +1973,14 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif not hit_detected and absf(oz) < 0.58 and absf(n.position.x - px) < 1.02 and (not player_sliding) and py < 1.80:
-			hit_detected = true
-			if shield_active:
+		elif absf(oz) < 0.58 and absf(n.position.x - px) < 1.02 and (not player_sliding) and py < 1.80:
+			if smash_through:
 				entry["active"] = false
 				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
 
 	# 6. Japanese Torii Gates (SWIPE LEFT/RIGHT OR JUMP OVER!)
 	for entry: Dictionary in _torii_pool:
@@ -1893,11 +1992,14 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif not hit_detected and absf(oz) < 0.58 and absf(n.position.x - px) < 0.88 and py < 1.05:
-			hit_detected = true
-			if shield_active:
+		elif absf(oz) < 0.58 and absf(n.position.x - px) < 0.88 and py < 1.05:
+			if smash_through:
 				entry["active"] = false
 				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
 
 	# 7. Burning Chair (JUMP OVER OR SWIPE!)
 	for entry: Dictionary in _fire_pool:
@@ -1910,14 +2012,17 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			entry["active"] = false
 			_set_fire_entry_playing(entry, false)
 			n.visible = false
-		elif not hit_detected and absf(oz) < 0.58 and absf(n.position.x - px) < 0.88 and py < 0.85:
-			hit_detected = true
-			if shield_active:
+		elif absf(oz) < 0.58 and absf(n.position.x - px) < 0.88 and py < 0.85:
+			if smash_through:
 				entry["active"] = false
 				_set_fire_entry_playing(entry, false)
 				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
 
-	# 8. Rigged Charging Goblins (Runs faster toward hero -> Switch Path!)
+	# 8. BIG 2.35m Rigged Charging Goblins (Switch Path to Dodge!)
 	for entry: Dictionary in _goblin_pool:
 		if not bool(entry["active"]):
 			continue
@@ -1927,11 +2032,14 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif not hit_detected and absf(oz) < 0.62 and absf(n.position.x - px) < 0.86 and py < 1.65:
-			hit_detected = true
-			if shield_active:
+		elif absf(oz) < 0.68 and absf(n.position.x - px) < 0.92 and py < 2.25:
+			if smash_through:
 				entry["active"] = false
 				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
 
 	# 9. Rigged Pink Crystals (Swipe Dodge!)
 	for entry: Dictionary in _crystal_pool:
@@ -1943,23 +2051,25 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif not hit_detected and absf(oz) < 0.62 and absf(n.position.x - px) < 0.85 and py < 2.10:
-			hit_detected = true
-			if shield_active:
+		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.85 and py < 2.10:
+			if smash_through:
 				entry["active"] = false
 				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
 
-	# 10. Shield & Magnet Powerup Pickups
+	# 10. All 4 Powerup Pickups (Shield, Magnet, Turbo Boost, 2X Multiplier)
 	for entry: Dictionary in _shield_pool:
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
 		n.position.z += dz
-		var oz: float = n.position.z
-		if oz > 10.0:
+		if n.position.z > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 1.05 and absf(n.position.x - px) < 1.15:
+		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
 			entry["active"] = false
 			n.visible = false
 			shield_collected.emit()
@@ -1969,33 +2079,58 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			continue
 		var n: Node3D = entry["node"]
 		n.position.z += dz
-		var oz: float = n.position.z
-		if oz > 10.0:
+		if n.position.z > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 1.05 and absf(n.position.x - px) < 1.15:
+		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
 			entry["active"] = false
 			n.visible = false
 			magnet_collected.emit()
+
+	for entry: Dictionary in _boost_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		if n.position.z > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
+			entry["active"] = false
+			n.visible = false
+			boost_collected.emit()
+
+	for entry: Dictionary in _mult_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		if n.position.z > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
+			entry["active"] = false
+			n.visible = false
+			multiplier_collected.emit()
 
 	# 11. Spinning 3D Stylized Coins (ONE MultiMesh Draw Call + Magnetic Pull!)
 	if is_instance_valid(_coin_mmi) and _coin_mmi.multimesh != null:
 		var mm: MultiMesh = _coin_mmi.multimesh
 		var spin_step: float = delta * 4.5
 		var p_mid := Vector3(px, py + 0.95, 0.0)
-		var mag_t: float = 1.0 - exp(-14.0 * delta)
+		var mag_t: float = 1.0 - exp(-15.0 * delta)
 		for ci: int in range(COIN_POOL_SIZE):
 			if _coin_active[ci] == 0:
 				continue
 			var cpos: Vector3 = _coin_pos[ci]
 			cpos.z += dz
-			if magnet_active and cpos.z > -28.0 and cpos.z < 2.5:
+			if magnet_active and cpos.z > -32.0 and cpos.z < 2.5:
 				cpos = cpos.lerp(p_mid, mag_t)
 			var crot: float = _coin_rot[ci] + spin_step
 			if cpos.z > 10.0:
 				_coin_active[ci] = 0
 				mm.set_instance_transform(ci, _hidden_xf)
-			elif absf(cpos.z) < 1.05 and absf(cpos.x - px) < 1.15 and absf(cpos.y - p_mid.y) < 1.35:
+			elif absf(cpos.z) < 1.10 and absf(cpos.x - px) < 1.20 and absf(cpos.y - p_mid.y) < 1.38:
 				_coin_active[ci] = 0
 				mm.set_instance_transform(ci, _hidden_xf)
 				coin_collected.emit()
