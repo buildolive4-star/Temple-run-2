@@ -4,28 +4,71 @@ const PlayerScript: GDScript = preload("res://scripts/player.gd")
 const TrackSpawnerScript: GDScript = preload("res://scripts/track_spawner.gd")
 const HudScript: GDScript = preload("res://scripts/hud.gd")
 
+enum GamePage {
+	HOME,
+	CHARACTERS,
+	SETTINGS,
+	PLAYING,
+	PAUSED,
+	GAME_OVER
+}
+
 var player: CharacterBody3D
 var spawner: Node3D
 var camera: Camera3D
 var hud: CanvasLayer
 
+var current_page: GamePage = GamePage.HOME
 var is_running: bool = false
 var is_game_over: bool = false
-var run_speed: float = 15.0
-var max_speed: float = 34.0
+
+var run_speed: float = 13.0
+var start_speed: float = 13.0
+var max_speed: float = 25.0
+var speed_accel: float = 0.24
+
 var distance_traveled: float = 0.0
 var coins_collected: int = 0
 var best_score: int = 0
+var total_coins: int = 0
 var camera_shake: float = 0.0
+
+var selected_character_id: String = "explorer"
+var selected_character_name: String = "Explorer"
+var quality_mode: int = 1
+var difficulty_mode: int = 1
+var show_fps: bool = true
+
+var _world_ready_text: String = "Loading 3D Temple World..."
+var _low_fps_streak: int = 0
 
 func _ready() -> void:
 	Engine.max_fps = 60
-	_load_best_score()
+	_load_save_data()
+	_apply_difficulty_tuning()
 	_setup_environment_and_lights()
 	_setup_camera()
 	_setup_world_nodes()
 	_setup_hud()
-	_reset_to_title()
+	_open_home_page()
+
+func _apply_difficulty_tuning() -> void:
+	match difficulty_mode:
+		0:
+			# Relaxed (easy & super chill)
+			start_speed = 11.5
+			max_speed = 20.5
+			speed_accel = 0.18
+		1:
+			# Normal (smooth & fun, not too hard)
+			start_speed = 13.0
+			max_speed = 25.0
+			speed_accel = 0.24
+		_:
+			# Pro (classic high-speed rush)
+			start_speed = 15.0
+			max_speed = 30.5
+			speed_accel = 0.34
 
 func _setup_environment_and_lights() -> void:
 	var env := Environment.new()
@@ -40,15 +83,15 @@ func _setup_environment_and_lights() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.92, 0.88, 0.80)
-	env.ambient_light_energy = 0.72
-	# Lightweight GLES3 depth fog blends distant trees & temple horizon smoothly with zero pop-in
+	env.ambient_light_energy = 0.74
+
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.84, 0.66, 0.44)
 	env.fog_light_energy = 0.85
 	env.fog_depth_curve = 1.25
-	env.fog_depth_begin = 58.0
-	env.fog_depth_end = 140.0
+	env.fog_depth_begin = 52.0
+	env.fog_depth_end = 132.0
 	env.fog_sky_affect = 0.22
 
 	var world_env := WorldEnvironment.new()
@@ -63,7 +106,6 @@ func _setup_environment_and_lights() -> void:
 	sun.rotation_degrees = Vector3(-40.0, -34.0, 0.0)
 	add_child(sun)
 
-	# Subtle cool jungle rim/fill light (no shadows) to accentuate carved stone relief & 3D model depth
 	var fill := DirectionalLight3D.new()
 	fill.light_color = Color(0.62, 0.80, 0.92)
 	fill.light_energy = 0.38
@@ -73,13 +115,13 @@ func _setup_environment_and_lights() -> void:
 
 func _setup_camera() -> void:
 	camera = Camera3D.new()
-	camera.fov = 65.0
+	camera.fov = 62.0
 	camera.near = 0.2
-	camera.far = 158.0
-	camera.position = Vector3(0.0, 4.2, 6.8)
+	camera.far = 148.0
+	camera.position = Vector3(0.8, 2.4, 4.9)
 	add_child(camera)
 	camera.current = true
-	camera.look_at(Vector3(0.0, 1.5, -14.0), Vector3.UP)
+	camera.look_at(Vector3(0.0, 1.35, -3.5), Vector3.UP)
 
 func _setup_world_nodes() -> void:
 	spawner = Node3D.new()
@@ -87,25 +129,143 @@ func _setup_world_nodes() -> void:
 	add_child(spawner)
 	spawner.connect("obstacle_hit", _on_obstacle_hit)
 	spawner.connect("coin_collected", _on_coin_collected)
+	spawner.connect("environment_progress", _on_environment_progress)
+	spawner.call("set_quality_mode", quality_mode)
 
 	player = CharacterBody3D.new()
 	player.set_script(PlayerScript)
 	add_child(player)
+	player.connect("model_loaded", _on_character_model_loaded)
+	player.call("select_character", selected_character_id)
 
 func _setup_hud() -> void:
 	hud = CanvasLayer.new()
 	hud.set_script(HudScript)
 	add_child(hud)
-	hud.start_pressed.connect(_start_run)
+	hud.play_pressed.connect(_start_run)
 	hud.restart_pressed.connect(_start_run)
-	hud.pause_toggled.connect(_on_pause_toggled)
-	if player.has_signal("model_loaded"):
-		player.connect("model_loaded", _on_model_loaded)
-	PerformanceManager.telemetry_updated.connect(hud.update_telemetry)
+	hud.open_characters_pressed.connect(_open_characters_page)
+	hud.open_settings_pressed.connect(_open_settings_page)
+	hud.back_to_home_pressed.connect(_open_home_page)
+	hud.character_selected.connect(_on_character_selected)
+	hud.quality_changed.connect(_on_quality_changed)
+	hud.difficulty_changed.connect(_on_difficulty_changed)
+	hud.fps_toggled.connect(_on_fps_toggled)
+	hud.pause_pressed.connect(_on_pause_pressed)
+	hud.resume_pressed.connect(_on_resume_pressed)
 
-func _on_model_loaded(model_path: String) -> void:
-	if not is_running and not is_game_over:
-		hud.call("show_title", best_score, model_path)
+	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
+	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps)
+	PerformanceManager.telemetry_updated.connect(_on_telemetry_updated)
+
+func _on_environment_progress(loaded: int, total: int, label: String) -> void:
+	if loaded >= total:
+		_world_ready_text = "%s Ready • Temple World Loaded" % selected_character_name
+	else:
+		_world_ready_text = "Loading %s (%d/%d)..." % [label, loaded, total]
+	hud.call("update_home_status", _world_ready_text)
+
+func _on_character_model_loaded(char_id: String, display_name: String, _model_path: String) -> void:
+	selected_character_id = char_id
+	selected_character_name = display_name
+	if _world_ready_text.contains("Ready"):
+		_world_ready_text = "%s Ready • Temple World Loaded" % display_name
+		hud.call("update_home_status", _world_ready_text)
+
+func _on_character_selected(char_id: String) -> void:
+	selected_character_id = char_id
+	player.call("select_character", char_id)
+	_save_data()
+
+func _on_quality_changed(mode: int) -> void:
+	quality_mode = mode
+	_low_fps_streak = 0
+	spawner.call("set_quality_mode", mode)
+	_save_data()
+
+func _on_difficulty_changed(mode: int) -> void:
+	difficulty_mode = mode
+	_apply_difficulty_tuning()
+	_save_data()
+
+func _on_fps_toggled(enabled: bool) -> void:
+	show_fps = enabled
+	_save_data()
+
+func _on_telemetry_updated(fps: float, frame_ms: float, draw_calls: int, ram_mb: float) -> void:
+	hud.call("update_telemetry", fps, frame_ms, draw_calls, ram_mb)
+	# Automatic zero-lag protection during active runs on lower-end Android GPUs
+	if current_page == GamePage.PLAYING and quality_mode > 0:
+		if fps > 5.0 and fps < 42.0:
+			_low_fps_streak += 1
+			if _low_fps_streak >= 4:
+				_low_fps_streak = 0
+				quality_mode = maxi(0, quality_mode - 1)
+				spawner.call("set_quality_mode", quality_mode)
+				hud.call("configure_settings", quality_mode, difficulty_mode, show_fps)
+		else:
+			_low_fps_streak = 0
+
+func _open_home_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.HOME
+	is_running = false
+	is_game_over = false
+	camera_shake = 0.0
+	run_speed = start_speed
+	player.call("reset_player")
+	player.call("set_showcase_mode", true)
+	spawner.call("reset_track")
+	hud.call("show_home", best_score, total_coins, _world_ready_text)
+
+func _open_characters_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.CHARACTERS
+	is_running = false
+	is_game_over = false
+	player.call("reset_player")
+	player.call("set_showcase_mode", true)
+	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
+	hud.call("show_characters", selected_character_id)
+
+func _open_settings_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.SETTINGS
+	is_running = false
+	is_game_over = false
+	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps)
+	hud.call("show_settings")
+
+func _start_run() -> void:
+	get_tree().paused = false
+	current_page = GamePage.PLAYING
+	is_running = true
+	is_game_over = false
+	_apply_difficulty_tuning()
+	run_speed = start_speed
+	distance_traveled = 0.0
+	coins_collected = 0
+	camera_shake = 0.0
+	_low_fps_streak = 0
+	player.call("reset_player")
+	player.call("set_showcase_mode", false)
+	player.call("set_running_state", true, run_speed)
+	spawner.call("reset_track")
+	hud.call("show_playing")
+
+func _on_pause_pressed() -> void:
+	if current_page != GamePage.PLAYING:
+		return
+	current_page = GamePage.PAUSED
+	get_tree().paused = true
+	hud.call("show_pause")
+
+func _on_resume_pressed() -> void:
+	if current_page != GamePage.PAUSED:
+		return
+	current_page = GamePage.PLAYING
+	get_tree().paused = false
+	hud.call("hide_pause")
 
 func _on_coin_collected() -> void:
 	if not is_running or is_game_over:
@@ -117,49 +277,18 @@ func _on_obstacle_hit() -> void:
 		return
 	_trigger_game_over()
 
-func _reset_to_title() -> void:
-	is_running = false
-	is_game_over = false
-	run_speed = 15.0
-	distance_traveled = 0.0
-	coins_collected = 0
-	camera_shake = 0.0
-	player.call("reset_player")
-	spawner.call("reset_track")
-	hud.call("show_title", best_score, String(player.get("loaded_model_path")))
-
-func _start_run() -> void:
-	get_tree().paused = false
-	is_running = true
-	is_game_over = false
-	run_speed = 15.5
-	distance_traveled = 0.0
-	coins_collected = 0
-	camera_shake = 0.0
-	player.call("reset_player")
-	player.call("set_running_state", true, run_speed)
-	spawner.call("reset_track")
-	hud.call("show_playing")
-
-func _on_pause_toggled(paused: bool) -> void:
-	if not is_running or is_game_over:
-		return
-	get_tree().paused = paused
-
 func _physics_process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
-	if is_running and not is_game_over:
-		run_speed = minf(max_speed, run_speed + dt * 0.42)
+
+	if current_page == GamePage.PLAYING and is_running and not is_game_over:
+		run_speed = minf(max_speed, run_speed + dt * speed_accel)
 		player.call("set_running_state", true, run_speed)
 		distance_traveled += run_speed * dt
 		spawner.call("advance_track", dt, run_speed)
 		var score: int = int(distance_traveled * 2.0) + coins_collected * 25
 		hud.call("update_score", score, int(distance_traveled), coins_collected, run_speed)
 
-	# Dynamic chase camera with speed FOV boost and crash camera shake
-	var speed_ratio: float = clampf((run_speed - 15.0) / (max_speed - 15.0), 0.0, 1.0)
-	camera.fov = lerpf(camera.fov, 64.0 + speed_ratio * 10.0, minf(dt * 4.0, 1.0))
-
+	# Smooth cinematic camera framing tailored to each page
 	var shake_offset := Vector3.ZERO
 	if camera_shake > 0.0:
 		camera_shake = maxf(0.0, camera_shake - dt * 2.8)
@@ -169,31 +298,75 @@ func _physics_process(delta: float) -> void:
 			0.0
 		)
 
-	var target_cam := Vector3(
-		player.position.x * 0.58,
-		4.1 + player.position.y * 0.35,
-		6.8
-	) + shake_offset
-	camera.position = camera.position.lerp(target_cam, minf(dt * 9.0, 1.0))
-	camera.look_at(Vector3(player.position.x * 0.45, 1.65 + player.position.y * 0.25, -14.0), Vector3.UP)
+	var target_pos: Vector3
+	var target_look: Vector3
+	var target_fov: float = 62.0
+
+	match current_page:
+		GamePage.HOME, GamePage.SETTINGS:
+			target_pos = Vector3(0.75, 2.35, 5.15)
+			target_look = Vector3(0.0, 1.30, -4.0)
+			target_fov = 60.0
+		GamePage.CHARACTERS:
+			target_pos = Vector3(0.35, 1.78, 3.65)
+			target_look = Vector3(0.0, 1.05, 0.0)
+			target_fov = 52.0
+		_:
+			var speed_ratio: float = clampf((run_speed - start_speed) / maxf(max_speed - start_speed, 1.0), 0.0, 1.0)
+			target_fov = 63.0 + speed_ratio * 8.0
+			target_pos = Vector3(
+				player.position.x * 0.56,
+				4.05 + player.position.y * 0.34,
+				6.75
+			) + shake_offset
+			target_look = Vector3(player.position.x * 0.44, 1.60 + player.position.y * 0.24, -14.5)
+
+	camera.fov = lerpf(camera.fov, target_fov, minf(dt * 5.0, 1.0))
+	camera.position = camera.position.lerp(target_pos, minf(dt * 8.0, 1.0))
+	camera.look_at(target_look, Vector3.UP)
 
 func _trigger_game_over() -> void:
+	current_page = GamePage.GAME_OVER
 	is_game_over = true
 	is_running = false
-	camera_shake = 0.45
+	camera_shake = 0.42
 	player.call("trigger_crash")
+
 	var final_score: int = int(distance_traveled * 2.0) + coins_collected * 25
+	total_coins += coins_collected
+	var is_new_best: bool = false
 	if final_score > best_score:
 		best_score = final_score
-		_save_best_score()
-	hud.call("show_game_over", final_score, best_score, int(distance_traveled), coins_collected)
+		is_new_best = true
+	_save_data()
+	hud.call("show_game_over", final_score, best_score, is_new_best, int(distance_traveled), coins_collected, total_coins)
 
-func _load_best_score() -> void:
+func _load_save_data() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://temple_run_save.cfg") == OK:
 		best_score = int(cfg.get_value("stats", "best_score", 0))
+		total_coins = int(cfg.get_value("stats", "total_coins", 0))
+		selected_character_id = String(cfg.get_value("player", "character_id", "explorer"))
+		quality_mode = int(cfg.get_value("settings", "quality_mode", 1))
+		difficulty_mode = int(cfg.get_value("settings", "difficulty_mode", 1))
+		show_fps = bool(cfg.get_value("settings", "show_fps", true))
 
-func _save_best_score() -> void:
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		match current_page:
+			GamePage.CHARACTERS, GamePage.SETTINGS, GamePage.GAME_OVER:
+				_open_home_page()
+			GamePage.PLAYING:
+				_on_pause_pressed()
+			GamePage.PAUSED:
+				_on_resume_pressed()
+
+func _save_data() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("stats", "best_score", best_score)
+	cfg.set_value("stats", "total_coins", total_coins)
+	cfg.set_value("player", "character_id", selected_character_id)
+	cfg.set_value("settings", "quality_mode", quality_mode)
+	cfg.set_value("settings", "difficulty_mode", difficulty_mode)
+	cfg.set_value("settings", "show_fps", show_fps)
 	cfg.save("user://temple_run_save.cfg")

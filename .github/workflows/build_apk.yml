@@ -25,27 +25,40 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Optimize Heavy 3D Model for Smooth Mobile 60 FPS
+      - name: Inspect & Protect All 3D Models for Smooth 60 FPS Mobile APK
         run: |
           python3 -c '
-          import pathlib
+          import json, pathlib, struct
           for folder in [".", "Asset", "incoming/models", "processed/models"]:
               p = pathlib.Path(folder)
-              if p.exists():
-                  for f in sorted(p.iterdir()):
-                      if f.is_file() and f.suffix.lower() in {".glb", ".gltf"}:
-                          size = f.stat().st_size
-                          head = f.read_bytes()[:4]
-                          print(f"{f} -> {size} bytes | header={head!r}")
-                          if size < 100:
-                              print(f"Removing invalid tiny placeholder {f} on CI runner before Godot import")
-                              f.unlink()
+              if not p.exists():
+                  continue
+              for f in sorted(p.iterdir()):
+                  if f.is_file() and f.suffix.lower() in {".glb", ".gltf"}:
+                      size = f.stat().st_size
+                      raw = f.read_bytes()
+                      if size < 100:
+                          print(f"Removing invalid tiny placeholder {f} ({size} bytes)")
+                          f.unlink()
+                          continue
+                      info = ""
+                      if raw[:4] == b"glTF" and len(raw) > 20:
+                          jlen = struct.unpack_from("<I", raw, 12)[0]
+                          try:
+                              g = json.loads(raw[20:20+jlen].decode("utf-8"))
+                              skins = len(g.get("skins", []))
+                              anims = len(g.get("animations", []))
+                              imgs = len(g.get("images", []))
+                              info = f" | skins={skins} anims={anims} textures={imgs}"
+                          except Exception:
+                              pass
+                      print(f"PACKING 3D MODEL: {f} ({size/1048576:.2f} MB){info}")
           '
           NEED_OPT=0
-          for f in *.glb Asset/*.glb Asset/*.gltf incoming/models/*.glb; do
+          for f in *.glb Asset/*.glb incoming/models/*.glb; do
             if [ -f "$f" ]; then
               FSIZE=$(stat -c%s "$f")
-              if [ "$FSIZE" -gt 6291456 ]; then
+              if [ "$FSIZE" -gt 20971520 ]; then
                 NEED_OPT=1
               fi
             fi
@@ -55,7 +68,6 @@ jobs:
             sudo apt-get install -y -qq blender
             python3 tools/smart_asset_engine.py || true
           fi
-          ls -lh *.glb Asset/ processed/models/ 2>/dev/null || true
 
       - name: Isolate Godot Project From Companion App & Raw Heavy Originals
         run: |
@@ -64,8 +76,7 @@ jobs:
               touch "$d/.gdignore"
             fi
           done
-          echo "Bundling all root & Asset 3D models (Explorer, Temple Gate, Ancient Tree) at full quality:"
-          ls -lh *.glb Asset/*.glb processed/models/*.glb 2>/dev/null || true
+          echo "All 3D models ready for Godot ETC2 VRAM-compressed Android APK export."
 
       - name: Download Godot 4.3 & Android Export Templates
         run: |

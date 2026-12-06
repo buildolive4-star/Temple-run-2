@@ -1,87 +1,13 @@
 extends CharacterBody3D
 
-signal model_loaded(model_path: String)
-
-const MODEL_CANDIDATES: Array[String] = [
-	"res://processed/models/male_explorer.glb",
-	"res://male explorer 3d model.glb",
-	"res://Asset/male explorer 3d model.glb",
-	"res://Asset/Male modell.glb",
-	"res://Asset/male_modell.glb"
-]
+signal model_loaded(character_id: String, display_name: String, model_path: String)
 
 const SEARCH_FOLDERS: Array[String] = [
-	"res://processed/models",
 	"res://",
+	"res://processed/models",
 	"res://Asset",
 	"res://incoming/models"
 ]
-
-const LANE_WIDTH: float = 2.7
-const JUMP_VELOCITY: float = 13.8
-const GRAVITY: float = 38.0
-const FAST_FALL_SPEED: float = -26.0
-const SLIDE_DURATION: float = 0.68
-const COYOTE_TIME: float = 0.12
-const INPUT_BUFFER_TIME: float = 0.15
-
-var current_lane: int = 0
-var is_sliding: bool = false
-var is_crashed: bool = false
-var is_running_active: bool = false
-var current_run_speed: float = 15.0
-
-var slide_timer: float = 0.0
-var coyote_timer: float = 0.0
-var jump_buffer_timer: float = 0.0
-var crash_timer: float = 0.0
-var run_cycle: float = 0.0
-var loaded_model_path: String = "Loading 3D Explorer..."
-
-var collider: CollisionShape3D
-var capsule_shape: CapsuleShape3D
-var model_pivot: Node3D
-var fallback_mesh: MeshInstance3D
-var skeleton: Skeleton3D
-var anim_player: AnimationPlayer
-
-# Cached skeleton bone indices & rest transforms for smooth real-time animation
-var _bones: Dictionary = {}
-var _rest_rot: Dictionary = {}
-var _rest_pos: Dictionary = {}
-var _global_rest_inv: Dictionary = {}
-
-# Footstep & landing dust ring
-var _dust_nodes: Array[Dictionary] = []
-var _dust_mat: StandardMaterial3D
-var _was_on_floor: bool = true
-
-var _touch_start: Vector2 = Vector2.ZERO
-var _touch_active: bool = false
-
-func _ready() -> void:
-	collision_layer = 2
-	collision_mask = 1
-	floor_max_angle = deg_to_rad(45.0)
-
-	capsule_shape = CapsuleShape3D.new()
-	capsule_shape.radius = 0.36
-	capsule_shape.height = 1.75
-	collider = CollisionShape3D.new()
-	collider.shape = capsule_shape
-	collider.position = Vector3(0.0, 0.88, 0.0)
-	add_child(collider)
-
-	model_pivot = Node3D.new()
-	add_child(model_pivot)
-
-	_dust_mat = StandardMaterial3D.new()
-	_dust_mat.albedo_color = Color(0.85, 0.76, 0.62, 0.72)
-	_dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_dust_mat.roughness = 1.0
-
-	_build_fallback_explorer()
-	call_deferred("_load_explorer_model")
 
 const ENV_MODEL_KEYWORDS: Array[String] = [
 	"tree",
@@ -96,8 +22,95 @@ const ENV_MODEL_KEYWORDS: Array[String] = [
 	"pillar",
 	"wall",
 	"bush",
-	"foliage"
+	"foliage",
+	"bamboo",
+	"bambusa",
+	"crystal",
+	"deities",
+	"hindu",
+	"sakura",
+	"樱花"
 ]
+
+const LANE_WIDTH: float = 2.7
+const JUMP_VELOCITY: float = 14.0
+const GRAVITY: float = 36.5
+const FAST_FALL_SPEED: float = -25.0
+const SLIDE_DURATION: float = 0.72
+const COYOTE_TIME: float = 0.14
+const INPUT_BUFFER_TIME: float = 0.18
+
+var current_lane: int = 0
+var is_sliding: bool = false
+var is_crashed: bool = false
+var is_running_active: bool = false
+var showcase_mode: bool = true
+var current_run_speed: float = 13.0
+
+var slide_timer: float = 0.0
+var coyote_timer: float = 0.0
+var jump_buffer_timer: float = 0.0
+var crash_timer: float = 0.0
+var run_cycle: float = 0.0
+var showcase_yaw: float = 0.0
+
+var selected_character_id: String = "explorer"
+var loaded_model_path: String = "Loading..."
+var character_catalog: Array[Dictionary] = []
+
+var collider: CollisionShape3D
+var capsule_shape: CapsuleShape3D
+var model_pivot: Node3D
+var active_model_root: Node3D
+var fallback_mesh: MeshInstance3D
+var skeleton: Skeleton3D
+var anim_player: AnimationPlayer
+var _using_baked_anim: bool = false
+
+# Cached skeleton bone indices & rest transforms for real-time procedural skeletal animation
+var _bones: Dictionary = {}
+var _rest_rot: Dictionary = {}
+var _rest_pos: Dictionary = {}
+var _global_rest_inv: Dictionary = {}
+
+# Footstep & landing dust puffs (lightweight shared sphere mesh)
+var _dust_nodes: Array[Dictionary] = []
+var _dust_mat: StandardMaterial3D
+var _dust_mesh: SphereMesh
+var _was_on_floor: bool = true
+
+var _touch_start: Vector2 = Vector2.ZERO
+var _touch_active: bool = false
+
+func _ready() -> void:
+	collision_layer = 2
+	collision_mask = 1
+	floor_max_angle = deg_to_rad(45.0)
+
+	capsule_shape = CapsuleShape3D.new()
+	capsule_shape.radius = 0.34
+	capsule_shape.height = 1.72
+	collider = CollisionShape3D.new()
+	collider.shape = capsule_shape
+	collider.position = Vector3(0.0, 0.86, 0.0)
+	add_child(collider)
+
+	model_pivot = Node3D.new()
+	add_child(model_pivot)
+
+	_dust_mat = StandardMaterial3D.new()
+	_dust_mat.albedo_color = Color(0.86, 0.77, 0.62, 0.70)
+	_dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_dust_mat.roughness = 1.0
+
+	_dust_mesh = SphereMesh.new()
+	_dust_mesh.radius = 0.12
+	_dust_mesh.height = 0.24
+	_dust_mesh.radial_segments = 8
+	_dust_mesh.rings = 4
+
+	_discover_characters()
+	_build_fallback_explorer()
 
 func _is_environment_model(file_name_lower: String) -> bool:
 	for kw: String in ENV_MODEL_KEYWORDS:
@@ -105,10 +118,10 @@ func _is_environment_model(file_name_lower: String) -> bool:
 			return true
 	return false
 
-func _collect_candidate_paths() -> Array[String]:
-	var paths: Array[String] = []
-	for p: String in MODEL_CANDIDATES:
-		paths.append(p)
+func _find_model_by_keywords(exact_paths: Array[String], keywords: Array[String]) -> String:
+	for p: String in exact_paths:
+		if ResourceLoader.exists(p):
+			return p
 	for folder: String in SEARCH_FOLDERS:
 		var dir: DirAccess = DirAccess.open(folder)
 		if dir == null:
@@ -119,45 +132,156 @@ func _collect_candidate_paths() -> Array[String]:
 			if not dir.current_is_dir():
 				var low: String = fname.to_lower()
 				if (low.ends_with(".glb") or low.ends_with(".gltf")) and not _is_environment_model(low):
-					var full: String = (folder + fname) if folder.ends_with("/") else (folder + "/" + fname)
-					if not paths.has(full):
-						paths.append(full)
+					for kw: String in keywords:
+						if low.contains(kw):
+							var full: String = (folder + fname) if folder.ends_with("/") else (folder + "/" + fname)
+							if ResourceLoader.exists(full):
+								dir.list_dir_end()
+								return full
 			fname = dir.get_next()
 		dir.list_dir_end()
-	return paths
+	return ""
 
-func _load_explorer_model() -> void:
-	var candidates: Array[String] = _collect_candidate_paths()
-	for path: String in candidates:
-		if ResourceLoader.exists(path):
-			var packed: Resource = load(path)
-			if packed is PackedScene:
-				var instance: Node = (packed as PackedScene).instantiate()
-				if instance is Node3D:
-					var root3d: Node3D = instance as Node3D
-					var meshes: Array[MeshInstance3D] = []
-					_collect_meshes(root3d, meshes)
-					if not meshes.is_empty():
-						if is_instance_valid(fallback_mesh):
-							fallback_mesh.queue_free()
-						model_pivot.add_child(root3d)
-						_normalize_model_transform(root3d, meshes)
-						skeleton = _find_skeleton(root3d)
-						if skeleton != null:
-							_cache_humanoid_rig(skeleton)
-						anim_player = _find_animation_player(root3d)
-						if anim_player != null and not anim_player.get_animation_list().is_empty():
-							_play_best_run_animation()
-						loaded_model_path = path
-						model_loaded.emit(path)
-						print("[TempleRun2] Loaded Rigged 3D Model: ", path, " | Bones mapped: ", _bones.size())
-						return
-					else:
-						root3d.queue_free()
-	loaded_model_path = "Fallback Explorer"
-	model_loaded.emit(loaded_model_path)
+func _discover_characters() -> void:
+	character_catalog.clear()
 
-func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D]) -> void:
+	var explorer_path: String = _find_model_by_keywords(
+		[
+			"res://male explorer 3d model.glb",
+			"res://processed/models/male_explorer.glb",
+			"res://Asset/male explorer 3d model.glb"
+		],
+		["explorer", "male modell", "male_modell"]
+	)
+
+	var soldier_path: String = _find_model_by_keywords(
+		[
+			"res://soldier character 3d model_Clone1 (1).glb",
+			"res://processed/models/soldier_character.glb",
+			"res://Asset/soldier character 3d model_Clone1 (1).glb"
+		],
+		["soldier"]
+	)
+
+	var werewolf_path: String = _find_model_by_keywords(
+		[
+			"res://Werewolf mode Emil Toranescu - Curse Of Strahd D&D 3d model_Clone1.glb",
+			"res://processed/models/werewolf.glb",
+			"res://Asset/Werewolf mode Emil Toranescu - Curse Of Strahd D&D 3d model_Clone1.glb"
+		],
+		["werewolf", "wolf"]
+	)
+
+	character_catalog.append({
+		"id": "explorer",
+		"name": "Explorer",
+		"title": "Temple Adventurer",
+		"path": explorer_path,
+		"available": explorer_path != "",
+		"height": 1.85,
+		"accent": Color(0.18, 0.84, 0.94)
+	})
+
+	character_catalog.append({
+		"id": "soldier",
+		"name": "Soldier",
+		"title": "Tactical Commando",
+		"path": soldier_path,
+		"available": soldier_path != "",
+		"height": 1.90,
+		"accent": Color(0.32, 0.86, 0.48)
+	})
+
+	character_catalog.append({
+		"id": "werewolf",
+		"name": "Werewolf",
+		"title": "Shadow Beast",
+		"path": werewolf_path,
+		"available": werewolf_path != "",
+		"height": 2.08,
+		"accent": Color(0.96, 0.42, 0.28)
+	})
+
+func get_character_catalog() -> Array[Dictionary]:
+	return character_catalog
+
+func _get_character_entry(char_id: String) -> Dictionary:
+	for entry: Dictionary in character_catalog:
+		if String(entry["id"]) == char_id:
+			return entry
+	if not character_catalog.is_empty():
+		return character_catalog[0]
+	return {
+		"id": "explorer",
+		"name": "Explorer",
+		"title": "Temple Adventurer",
+		"path": "",
+		"available": false,
+		"height": 1.85,
+		"accent": Color(0.18, 0.84, 0.94)
+	}
+
+func select_character(char_id: String) -> void:
+	var entry: Dictionary = _get_character_entry(char_id)
+	# If requested character file isn't bundled, fall back cleanly to first available character
+	if not bool(entry["available"]):
+		for alt: Dictionary in character_catalog:
+			if bool(alt["available"]):
+				entry = alt
+				break
+	selected_character_id = String(entry["id"])
+	call_deferred("_load_character_entry", entry)
+
+func _load_character_entry(entry: Dictionary) -> void:
+	# Free previous character so ONLY ONE character's meshes & textures stay in VRAM
+	if is_instance_valid(active_model_root):
+		active_model_root.queue_free()
+		active_model_root = null
+	skeleton = null
+	anim_player = null
+	_using_baked_anim = false
+	_bones.clear()
+	_rest_rot.clear()
+	_rest_pos.clear()
+	_global_rest_inv.clear()
+
+	var path: String = String(entry["path"])
+	var display_name: String = String(entry["name"])
+	var target_h: float = float(entry["height"])
+
+	if path != "" and ResourceLoader.exists(path):
+		var packed: Resource = load(path)
+		if packed is PackedScene:
+			var instance: Node = (packed as PackedScene).instantiate()
+			if instance is Node3D:
+				var root3d: Node3D = instance as Node3D
+				var meshes: Array[MeshInstance3D] = []
+				_collect_meshes(root3d, meshes)
+				if not meshes.is_empty():
+					if is_instance_valid(fallback_mesh):
+						fallback_mesh.visible = false
+					model_pivot.add_child(root3d)
+					active_model_root = root3d
+					_normalize_model_transform(root3d, meshes, target_h)
+					skeleton = _find_skeleton(root3d)
+					if skeleton != null:
+						_cache_humanoid_rig(skeleton)
+					anim_player = _find_animation_player(root3d)
+					if anim_player != null and not anim_player.get_animation_list().is_empty():
+						_using_baked_anim = _play_best_run_animation()
+					loaded_model_path = path
+					model_loaded.emit(selected_character_id, display_name, path)
+					print("[TempleRun2] Loaded Character [", display_name, "]: ", path, " | Bones mapped: ", _bones.size())
+					return
+				else:
+					root3d.queue_free()
+
+	if is_instance_valid(fallback_mesh):
+		fallback_mesh.visible = true
+	loaded_model_path = "Fallback " + display_name
+	model_loaded.emit(selected_character_id, display_name, loaded_model_path)
+
+func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D], target_height: float) -> void:
 	var combined := AABB()
 	var first: bool = true
 	for m: MeshInstance3D in meshes:
@@ -177,7 +301,6 @@ func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D]) -> 
 			combined = combined.merge(world_aabb)
 
 	var height: float = maxf(combined.size.y, 0.01)
-	var target_height: float = 1.85
 	var s: float = clampf(target_height / height, 0.001, 1000.0)
 	root.scale = Vector3(s, s, s)
 	var center: Vector3 = combined.get_center()
@@ -186,7 +309,7 @@ func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D]) -> 
 		-combined.position.y * s,
 		-center.z * s
 	)
-	# Model toes point +Z in glTF rest pose -> rotate 180 deg to run toward -Z
+	# Rest pose faces +Z -> rotate 180 deg so forward running faces -Z down the temple track
 	root.rotation_degrees.y = 180.0
 
 func _collect_meshes(node: Node, out_list: Array[MeshInstance3D]) -> void:
@@ -213,17 +336,21 @@ func _find_animation_player(node: Node) -> AnimationPlayer:
 			return found
 	return null
 
-func _play_best_run_animation() -> void:
+func _play_best_run_animation() -> bool:
 	if anim_player == null:
-		return
+		return false
 	var list: PackedStringArray = anim_player.get_animation_list()
 	if list.is_empty():
-		return
+		return false
 	for anim_name: String in list:
-		if anim_name.to_lower().contains("run") or anim_name.to_lower().contains("walk"):
+		var low: String = anim_name.to_lower()
+		if low.contains("run") or low.contains("sprint") or low.contains("walk"):
+			var anim: Animation = anim_player.get_animation(anim_name)
+			if anim != null:
+				anim.loop_mode = Animation.LOOP_LINEAR
 			anim_player.play(anim_name)
-			return
-	anim_player.play(list[0])
+			return true
+	return false
 
 func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 	_bones.clear()
@@ -231,27 +358,27 @@ func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 	_rest_pos.clear()
 	_global_rest_inv.clear()
 
-	var lookup: Dictionary = {
-		"hip": ["Hip", "Hips", "Pelvis", "mixamorig:Hips"],
-		"waist": ["Waist", "Spine", "mixamorig:Spine"],
-		"spine1": ["Spine01", "Spine1", "mixamorig:Spine1"],
-		"spine2": ["Spine02", "Spine2", "Chest", "mixamorig:Spine2"],
-		"head": ["Head", "NeckTwist01", "mixamorig:Head"],
-		"l_thigh": ["L_Thigh", "LeftUpLeg", "thigh_l", "mixamorig:LeftUpLeg"],
-		"l_calf": ["L_Calf", "LeftLeg", "calf_l", "shin_l", "mixamorig:LeftLeg"],
-		"l_foot": ["L_Foot", "LeftFoot", "foot_l", "mixamorig:LeftFoot"],
-		"r_thigh": ["R_Thigh", "RightUpLeg", "thigh_r", "mixamorig:RightUpLeg"],
-		"r_calf": ["R_Calf", "RightLeg", "calf_r", "shin_r", "mixamorig:RightLeg"],
-		"r_foot": ["R_Foot", "RightFoot", "foot_r", "mixamorig:RightFoot"],
-		"l_upperarm": ["L_Upperarm", "LeftArm", "upperarm_l", "mixamorig:LeftArm"],
-		"l_forearm": ["L_Forearm", "LeftForeArm", "forearm_l", "mixamorig:LeftForeArm"],
-		"r_upperarm": ["R_Upperarm", "RightArm", "upperarm_r", "mixamorig:RightArm"],
-		"r_forearm": ["R_Forearm", "RightForeArm", "forearm_r", "mixamorig:RightForeArm"]
+	var exact_lookup: Dictionary = {
+		"hip": ["Hip", "Hips", "Pelvis", "mixamorig:Hips", "mixamorig_Hips", "pelvis", "hips"],
+		"waist": ["Waist", "Spine", "mixamorig:Spine", "mixamorig_Spine", "spine", "spine_01"],
+		"spine1": ["Spine01", "Spine1", "mixamorig:Spine1", "mixamorig_Spine1", "spine_02", "spine.001"],
+		"spine2": ["Spine02", "Spine2", "Chest", "mixamorig:Spine2", "mixamorig_Spine2", "chest", "spine.002"],
+		"head": ["Head", "NeckTwist01", "mixamorig:Head", "mixamorig_Head", "head"],
+		"l_thigh": ["L_Thigh", "LeftUpLeg", "thigh_l", "Thigh_L", "thigh.L", "mixamorig:LeftUpLeg", "mixamorig_LeftUpLeg", "upperleg_l"],
+		"l_calf": ["L_Calf", "LeftLeg", "calf_l", "Calf_L", "shin_l", "shin.L", "lowerleg_l", "mixamorig:LeftLeg", "mixamorig_LeftLeg"],
+		"l_foot": ["L_Foot", "LeftFoot", "foot_l", "Foot_L", "foot.L", "mixamorig:LeftFoot", "mixamorig_LeftFoot"],
+		"r_thigh": ["R_Thigh", "RightUpLeg", "thigh_r", "Thigh_R", "thigh.R", "mixamorig:RightUpLeg", "mixamorig_RightUpLeg", "upperleg_r"],
+		"r_calf": ["R_Calf", "RightLeg", "calf_r", "Calf_R", "shin_r", "shin.R", "lowerleg_r", "mixamorig:RightLeg", "mixamorig_RightLeg"],
+		"r_foot": ["R_Foot", "RightFoot", "foot_r", "Foot_R", "foot.R", "mixamorig:RightFoot", "mixamorig_RightFoot"],
+		"l_upperarm": ["L_Upperarm", "LeftArm", "upperarm_l", "upper_arm.L", "UpperArm_L", "arm_l", "mixamorig:LeftArm", "mixamorig_LeftArm"],
+		"l_forearm": ["L_Forearm", "LeftForeArm", "forearm_l", "forearm.L", "ForeArm_L", "lowerarm_l", "mixamorig:LeftForeArm", "mixamorig_LeftForeArm"],
+		"r_upperarm": ["R_Upperarm", "RightArm", "upperarm_r", "upper_arm.R", "UpperArm_R", "arm_r", "mixamorig:RightArm", "mixamorig_RightArm"],
+		"r_forearm": ["R_Forearm", "RightForeArm", "forearm_r", "forearm.R", "ForeArm_R", "lowerarm_r", "mixamorig:RightForeArm", "mixamorig_RightForeArm"]
 	}
 
 	var count: int = skel.get_bone_count()
-	for key: String in lookup.keys():
-		var aliases: Array = lookup[key]
+	for key: String in exact_lookup.keys():
+		var aliases: Array = exact_lookup[key]
 		var found_idx: int = -1
 		for alias: String in aliases:
 			var direct: int = skel.find_bone(alias)
@@ -262,17 +389,77 @@ func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 			for i: int in range(count):
 				var bname: String = skel.get_bone_name(i).to_lower()
 				for alias: String in aliases:
-					if bname == alias.to_lower():
+					if bname == alias.to_lower() or bname.ends_with(alias.to_lower()):
 						found_idx = i
 						break
 				if found_idx != -1:
 					break
+		# Smart fuzzy substring fallback for varied character rigs (Soldier, Werewolf, etc.)
+		if found_idx == -1:
+			found_idx = _fuzzy_find_bone(skel, count, key)
 		if found_idx != -1:
 			_bones[key] = found_idx
 			var rest_xf: Transform3D = skel.get_bone_rest(found_idx)
 			_rest_rot[key] = rest_xf.basis.orthonormalized().get_rotation_quaternion()
 			_rest_pos[key] = rest_xf.origin
 			_global_rest_inv[key] = skel.get_bone_global_rest(found_idx).basis.orthonormalized().inverse()
+
+func _is_left_bone(low: String) -> bool:
+	return low.contains("left") or low.begins_with("l_") or low.ends_with("_l") or low.ends_with(".l") or low.contains("_l_")
+
+func _is_right_bone(low: String) -> bool:
+	return low.contains("right") or low.begins_with("r_") or low.ends_with("_r") or low.ends_with(".r") or low.contains("_r_")
+
+func _fuzzy_find_bone(skel: Skeleton3D, count: int, key: String) -> int:
+	for i: int in range(count):
+		var low: String = skel.get_bone_name(i).to_lower()
+		match key:
+			"hip":
+				if low.contains("hip") or low.contains("pelvis"):
+					return i
+			"waist":
+				if low.contains("spine") and not low.contains("2") and not low.contains("3"):
+					return i
+			"spine1":
+				if low.contains("spine1") or low.contains("spine_1") or low.contains("spine01"):
+					return i
+			"spine2":
+				if low.contains("chest") or low.contains("spine2") or low.contains("spine02"):
+					return i
+			"head":
+				if low.contains("head") and not low.contains("top") and not low.contains("end"):
+					return i
+			"l_thigh":
+				if _is_left_bone(low) and (low.contains("thigh") or low.contains("upleg") or low.contains("upperleg")):
+					return i
+			"r_thigh":
+				if _is_right_bone(low) and (low.contains("thigh") or low.contains("upleg") or low.contains("upperleg")):
+					return i
+			"l_calf":
+				if _is_left_bone(low) and (low.contains("calf") or low.contains("shin") or low.contains("lowerleg") or (low.contains("leg") and not low.contains("up"))):
+					return i
+			"r_calf":
+				if _is_right_bone(low) and (low.contains("calf") or low.contains("shin") or low.contains("lowerleg") or (low.contains("leg") and not low.contains("up"))):
+					return i
+			"l_foot":
+				if _is_left_bone(low) and low.contains("foot"):
+					return i
+			"r_foot":
+				if _is_right_bone(low) and low.contains("foot"):
+					return i
+			"l_upperarm":
+				if _is_left_bone(low) and (low.contains("upperarm") or low.contains("upper_arm") or (low.contains("arm") and not low.contains("fore") and not low.contains("lower"))):
+					return i
+			"r_upperarm":
+				if _is_right_bone(low) and (low.contains("upperarm") or low.contains("upper_arm") or (low.contains("arm") and not low.contains("fore") and not low.contains("lower"))):
+					return i
+			"l_forearm":
+				if _is_left_bone(low) and (low.contains("forearm") or low.contains("lowerarm") or low.contains("lower_arm")):
+					return i
+			"r_forearm":
+				if _is_right_bone(low) and (low.contains("forearm") or low.contains("lowerarm") or low.contains("lower_arm")):
+					return i
+	return -1
 
 func _rotate_bone_char_space(key: String, pitch_x: float, yaw_y: float = 0.0, roll_z: float = 0.0, blend: float = 1.0) -> void:
 	if skeleton == null or not _bones.has(key):
@@ -306,11 +493,17 @@ func _build_fallback_explorer() -> void:
 	cap.height = 1.2
 	fallback_mesh.mesh = cap
 	fallback_mesh.position.y = 0.95
+	fallback_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.16, 0.82, 0.92)
 	mat.roughness = 0.35
 	fallback_mesh.material_override = mat
 	model_pivot.add_child(fallback_mesh)
+
+func set_showcase_mode(enabled: bool) -> void:
+	showcase_mode = enabled
+	if not enabled:
+		showcase_yaw = 0.0
 
 func reset_player() -> void:
 	current_lane = 0
@@ -335,22 +528,24 @@ func reset_player() -> void:
 func set_running_state(active: bool, speed: float) -> void:
 	is_running_active = active
 	current_run_speed = speed
+	if active:
+		showcase_mode = false
 
 func trigger_crash() -> void:
 	is_crashed = true
 	is_running_active = false
 	is_sliding = false
 	crash_timer = 0.0
-	velocity = Vector3(0.0, 5.2, 0.0)
-	_spawn_dust_burst(5)
+	velocity = Vector3(0.0, 5.0, 0.0)
+	_spawn_dust_burst(4)
 
 func _set_collider_slide(sliding: bool) -> void:
 	if sliding:
-		capsule_shape.height = 0.82
-		collider.position.y = 0.42
+		capsule_shape.height = 0.80
+		collider.position.y = 0.41
 	else:
-		capsule_shape.height = 1.75
-		collider.position.y = 0.88
+		capsule_shape.height = 1.72
+		collider.position.y = 0.86
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_running_active or is_crashed:
@@ -365,7 +560,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and _touch_active:
 		var drag_ev: InputEventScreenDrag = event as InputEventScreenDrag
 		var delta_v: Vector2 = drag_ev.position - _touch_start
-		if delta_v.length() >= 44.0:
+		if delta_v.length() >= 36.0:
 			_touch_active = false
 			if absf(delta_v.x) > absf(delta_v.y):
 				if delta_v.x > 0.0:
@@ -428,14 +623,14 @@ func _physics_process(delta: float) -> void:
 	# Horizontal spring-damped lane switching physics
 	var target_x: float = float(current_lane) * LANE_WIDTH
 	var x_diff: float = target_x - position.x
-	velocity.x = clampf(x_diff * 15.0, -24.0, 24.0)
+	velocity.x = clampf(x_diff * 16.0, -24.0, 24.0)
 	velocity.z = 0.0
 
 	var grounded: bool = is_on_floor()
 	if grounded:
 		coyote_timer = COYOTE_TIME
 		if not _was_on_floor:
-			_spawn_dust_burst(4)
+			_spawn_dust_burst(3)
 	else:
 		coyote_timer = maxf(0.0, coyote_timer - dt)
 		velocity.y -= GRAVITY * dt
@@ -450,7 +645,7 @@ func _physics_process(delta: float) -> void:
 			is_sliding = false
 			slide_timer = 0.0
 			_set_collider_slide(false)
-			_spawn_dust_burst(3)
+			_spawn_dust_burst(2)
 
 	if is_sliding:
 		slide_timer -= dt
@@ -459,7 +654,6 @@ func _physics_process(delta: float) -> void:
 			_set_collider_slide(false)
 
 	move_and_slide()
-	# Keep player locked to Z=0 while world scrolls cleanly at speed
 	position.z = 0.0
 
 	var blend: float = clampf(dt * 18.0, 0.0, 1.0)
@@ -471,13 +665,20 @@ func _physics_process(delta: float) -> void:
 		_animate_sprint(dt, blend)
 
 func _animate_idle(dt: float) -> void:
-	run_cycle += dt * 2.4
+	run_cycle += dt * 2.3
 	var breathe: float = sin(run_cycle)
 	var blend: float = clampf(dt * 10.0, 0.0, 1.0)
 	model_pivot.position.y = lerpf(model_pivot.position.y, 0.0, blend)
-	model_pivot.rotation = model_pivot.rotation.lerp(Vector3.ZERO, blend)
+	if showcase_mode:
+		# Face heroically toward the Home / Character Select camera with subtle breathing sway
+		var target_y: float = PI + sin(run_cycle * 0.45) * 0.24
+		model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, target_y, blend)
+	else:
+		model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, 0.0, blend)
+	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
+	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, 0.0, blend)
 
-	if skeleton == null:
+	if skeleton == null or _using_baked_anim:
 		return
 	_rotate_bone_char_space("waist", 0.03 + breathe * 0.02, 0.0, 0.0, blend)
 	_rotate_bone_char_space("spine1", 0.02 + breathe * 0.025, 0.0, 0.0, blend)
@@ -489,42 +690,37 @@ func _animate_idle(dt: float) -> void:
 	_rotate_bone_char_space("r_thigh", 0.04, 0.0, -0.03, blend)
 	_rotate_bone_char_space("r_calf", 0.06, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_foot", -0.04, 0.0, 0.0, blend)
-	# Relaxed athletic guard arms (bringing out of A-pose)
 	_rotate_bone_char_space("l_upperarm", 0.08 + breathe * 0.03, 0.0, -0.18, blend)
 	_rotate_bone_char_space("l_forearm", -0.45, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_upperarm", 0.08 + breathe * 0.03, 0.0, 0.18, blend)
 	_rotate_bone_char_space("r_forearm", -0.45, 0.0, 0.0, blend)
 
 func _animate_sprint(dt: float, blend: float) -> void:
-	var stride_freq: float = clampf(current_run_speed * 0.62, 8.5, 16.0)
+	var stride_freq: float = clampf(current_run_speed * 0.65, 8.0, 15.0)
 	var prev_sin: float = sin(run_cycle)
 	run_cycle += dt * stride_freq
 	var s: float = sin(run_cycle)
 	var c: float = cos(run_cycle)
 
-	# Foot-strike dust puff on each step zero-crossing
 	if (prev_sin < 0.0 and s >= 0.0) or (prev_sin > 0.0 and s <= 0.0):
 		_spawn_dust_burst(1)
 
-	# Natural vertical bounce & banking into lane switches
-	var bounce: float = absf(s) * 0.11 - 0.04
+	var bounce: float = absf(s) * 0.10 - 0.035
 	model_pivot.position.y = lerpf(model_pivot.position.y, bounce, blend)
-	var bank_z: float = clampf(-velocity.x * 0.022, -0.26, 0.26)
+	var bank_z: float = clampf(-velocity.x * 0.020, -0.24, 0.24)
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, bank_z, blend)
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
-	model_pivot.rotation.y = lerpf(model_pivot.rotation.y, 0.0, blend)
+	model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, 0.0, blend)
 
-	if skeleton == null:
+	if skeleton == null or _using_baked_anim:
 		return
 
-	# Torso forward sprint lean & counter-twist
 	_rotate_bone_char_space("hip", 0.08, -s * 0.12, s * 0.05, blend)
 	_rotate_bone_char_space("waist", 0.11, s * 0.12, 0.0, blend)
 	_rotate_bone_char_space("spine1", 0.09, s * 0.10, 0.0, blend)
 	_rotate_bone_char_space("spine2", 0.06, s * 0.08, 0.0, blend)
 	_rotate_bone_char_space("head", -0.22, -s * 0.08, 0.0, blend)
 
-	# Left & Right Legs (negative X = forward kick, positive X = backward push, calf ONLY bends positive!)
 	var l_thigh_x: float = -s * 0.88 - 0.12
 	var l_calf_x: float = clampf(0.22 + maxf(0.0, c) * 1.15 + maxf(0.0, -s) * 0.45, 0.12, 1.50)
 	var l_foot_x: float = clampf(-l_calf_x * 0.35 + s * 0.25, -0.45, 0.45)
@@ -541,7 +737,6 @@ func _animate_sprint(dt: float, blend: float) -> void:
 	_rotate_bone_char_space("r_calf", r_calf_x, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_foot", r_foot_x, 0.0, 0.0, blend)
 
-	# Sprinter Arms (opposite phase to legs, elbows bent ~85 deg forward = negative X)
 	var l_arm_x: float = s * 0.82 - 0.08
 	var r_arm_x: float = -s * 0.82 - 0.08
 	var l_elbow_x: float = -1.25 - maxf(0.0, -s) * 0.35
@@ -557,8 +752,9 @@ func _animate_jump(_dt: float, blend: float) -> void:
 	var bank_z: float = clampf(-velocity.x * 0.02, -0.25, 0.25)
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, bank_z, blend)
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.08 if velocity.y > 0.0 else -0.08, blend)
+	model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, 0.0, blend)
 
-	if skeleton == null:
+	if skeleton == null or _using_baked_anim:
 		return
 	var rise: float = clampf(velocity.y / JUMP_VELOCITY, -1.0, 1.0)
 	_rotate_bone_char_space("hip", 0.10, 0.0, 0.0, blend)
@@ -566,7 +762,6 @@ func _animate_jump(_dt: float, blend: float) -> void:
 	_rotate_bone_char_space("spine1", 0.12, 0.0, 0.0, blend)
 	_rotate_bone_char_space("head", -0.20, 0.0, 0.0, blend)
 
-	# Lead leg tucked high, trailing leg swept back dynamically
 	_rotate_bone_char_space("l_thigh", -1.18 - rise * 0.15, 0.0, 0.0, blend)
 	_rotate_bone_char_space("l_calf", 1.48, 0.0, 0.0, blend)
 	_rotate_bone_char_space("l_foot", 0.35, 0.0, 0.0, blend)
@@ -575,32 +770,29 @@ func _animate_jump(_dt: float, blend: float) -> void:
 	_rotate_bone_char_space("r_calf", 0.85, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_foot", 0.30, 0.0, 0.0, blend)
 
-	# Arms raised upward/forward in athletic leap
 	_rotate_bone_char_space("l_upperarm", -1.15 - rise * 0.35, 0.0, -0.32, blend)
 	_rotate_bone_char_space("l_forearm", -0.95, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_upperarm", -0.85 - rise * 0.35, 0.0, 0.32, blend)
 	_rotate_bone_char_space("r_forearm", -1.05, 0.0, 0.0, blend)
 
 func _animate_slide(_dt: float, blend: float) -> void:
-	# Drop character cleanly low onto the stone track for an authentic baseball/temple slide
 	model_pivot.position.y = lerpf(model_pivot.position.y, -0.58, blend)
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, clampf(-velocity.x * 0.015, -0.18, 0.18), blend)
+	model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, 0.0, blend)
 
-	if skeleton == null:
+	if skeleton == null or _using_baked_anim:
 		return
 	_rotate_bone_char_space("hip", -0.78, 0.18, 0.0, blend)
 	_rotate_bone_char_space("waist", -0.18, 0.0, 0.0, blend)
 	_rotate_bone_char_space("spine1", -0.10, 0.0, 0.0, blend)
 	_rotate_bone_char_space("head", 0.55, 0.0, 0.0, blend)
 
-	# Front leg extended straight forward, back knee tucked under
 	_rotate_bone_char_space("l_thigh", -0.55, 0.0, 0.0, blend)
 	_rotate_bone_char_space("l_calf", 0.12, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_thigh", 0.15, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_calf", 1.65, 0.0, 0.0, blend)
 
-	# Arms swept out for slide balance
 	_rotate_bone_char_space("l_upperarm", -0.55, 0.0, -0.55, blend)
 	_rotate_bone_char_space("l_forearm", -0.65, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_upperarm", 0.45, 0.0, 0.45, blend)
@@ -611,7 +803,7 @@ func _animate_crash(dt: float) -> void:
 	var blend: float = clampf(dt * 14.0, 0.0, 1.0)
 	model_pivot.position.y = lerpf(model_pivot.position.y, -0.62 * t, blend)
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 1.25 * t, blend)
-	if skeleton == null:
+	if skeleton == null or _using_baked_anim:
 		return
 	_rotate_bone_char_space("waist", -0.35 * t, 0.0, 0.0, blend)
 	_rotate_bone_char_space("l_thigh", -0.45 * t, 0.0, -0.25 * t, blend)
@@ -621,25 +813,25 @@ func _animate_crash(dt: float) -> void:
 
 func _spawn_dust_burst(count: int) -> void:
 	var parent_node: Node = get_parent()
-	if parent_node == null:
+	if parent_node == null or _dust_nodes.size() > 14:
 		return
 	for i: int in range(count):
 		var puff := MeshInstance3D.new()
-		var sphere := SphereMesh.new()
-		sphere.radius = randf_range(0.08, 0.16)
-		sphere.height = sphere.radius * 2.0
-		puff.mesh = sphere
+		puff.mesh = _dust_mesh
 		puff.material_override = _dust_mat
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var init_s: float = randf_range(0.65, 1.25)
+		puff.scale = Vector3(init_s, init_s, init_s)
 		puff.position = Vector3(
-			position.x + randf_range(-0.35, 0.35),
+			position.x + randf_range(-0.32, 0.32),
 			maxf(0.08, position.y + 0.08),
-			position.z + randf_range(-0.2, 0.35)
+			position.z + randf_range(-0.18, 0.30)
 		)
 		parent_node.add_child(puff)
 		_dust_nodes.append({
 			"node": puff,
-			"vel": Vector3(randf_range(-1.4, 1.4), randf_range(0.8, 2.4), randf_range(2.5, 6.0)),
-			"life": 0.42
+			"vel": Vector3(randf_range(-1.2, 1.2), randf_range(0.7, 2.1), randf_range(2.4, 5.2)),
+			"life": 0.38
 		})
 
 func _update_dust(dt: float) -> void:
@@ -654,7 +846,7 @@ func _update_dust(dt: float) -> void:
 			continue
 		var vel: Vector3 = d["vel"]
 		n.position += vel * dt
-		var s: float = maxf(0.05, life / 0.42)
+		var s: float = maxf(0.05, life / 0.38)
 		n.scale = Vector3(s, s, s)
 		d["life"] = life
 		keep.append(d)
