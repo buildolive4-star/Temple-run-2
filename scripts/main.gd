@@ -103,10 +103,11 @@ var _low_fps_streak: int = 0
 var _is_exiting: bool = false
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = 10
 	Engine.max_fps = 60
-	# Critical Android lifecycle safety: prevent abrupt native quit/relaunch locks
-	get_tree().set_auto_accept_quit(false)
+	# Critical Android relaunch fix: keep auto_accept_quit=true so swipe-from-recents NEVER leaves a zombie process!
+	get_tree().set_auto_accept_quit(true)
 	get_tree().set_quit_on_go_back(false)
 	get_tree().paused = false
 
@@ -811,6 +812,8 @@ func _on_revive_declined() -> void:
 	_trigger_game_over()
 
 func _process(delta: float) -> void:
+	if get_tree().paused or current_page == GamePage.PAUSED:
+		return
 	var dt: float = minf(delta, 0.05)
 
 	if current_page == GamePage.LOADING:
@@ -1025,9 +1028,13 @@ func _clean_exit_app() -> void:
 		return
 	_is_exiting = true
 	_save_data()
-	AudioManager.set_app_suspended(true)
+	AudioManager.shutdown_for_exit()
 	get_tree().paused = false
-	get_tree().quit()
+	if OS.get_name() == "Android":
+		# Prevent Godot 4.3 Android zombie-process relaunch bug after swiping from Recent Apps!
+		OS.kill(OS.get_process_id())
+	else:
+		get_tree().quit()
 
 func _notification(what: int) -> void:
 	match what:
@@ -1089,4 +1096,15 @@ func _save_data() -> void:
 	cfg.set_value("settings", "show_fps", show_fps)
 	cfg.set_value("settings", "sound_enabled", sound_enabled)
 	cfg.set_value("settings", "music_enabled", music_enabled)
-	cfg.save("user://insta_run_save.cfg")
+	# Atomic save prevents corrupted config if Android kills process mid-write
+	var tmp_path: String = "user://insta_run_save.cfg.tmp"
+	var final_path: String = "user://insta_run_save.cfg"
+	if cfg.save(tmp_path) == OK:
+		var err_mv: int = DirAccess.rename_absolute(
+			ProjectSettings.globalize_path(tmp_path),
+			ProjectSettings.globalize_path(final_path)
+		)
+		if err_mv != OK:
+			cfg.save(final_path)
+	else:
+		cfg.save(final_path)

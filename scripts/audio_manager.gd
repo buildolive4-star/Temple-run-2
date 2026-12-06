@@ -67,6 +67,9 @@ var _app_suspended: bool = false
 
 func set_app_suspended(suspended: bool) -> void:
 	_app_suspended = suspended
+	var master_idx: int = AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		AudioServer.set_bus_mute(master_idx, suspended)
 	if not is_instance_valid(_bgm_player):
 		return
 	if suspended:
@@ -78,6 +81,17 @@ func set_app_suspended(suspended: bool) -> void:
 		_bgm_player.stream_paused = false
 		if music_enabled and not _bgm_player.playing and _stream_bgm != null:
 			_bgm_player.play()
+
+func shutdown_for_exit() -> void:
+	_app_suspended = true
+	var master_idx: int = AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		AudioServer.set_bus_mute(master_idx, true)
+	if is_instance_valid(_bgm_player):
+		_bgm_player.stop()
+	for sp: AudioStreamPlayer in _sfx_players:
+		if is_instance_valid(sp):
+			sp.stop()
 
 func set_sound_enabled(enabled: bool) -> void:
 	sound_enabled = enabled

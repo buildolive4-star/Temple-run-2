@@ -6,7 +6,8 @@ config/name="Insta Run Adventure"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://assets/textures/game_logo.png"
-config/auto_accept_quit=false
+config/auto_accept_quit=true
+config/quit_on_go_back=false
 
 [autoload]
 QualityManager="*res://scripts/quality_manager.gd"
