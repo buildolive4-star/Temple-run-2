@@ -190,8 +190,8 @@ def inspect_glb(path: Path):
 
 
 def get_optimization_plan(name_lower: str, info: dict):
-    # 1. Playable Heroes (Explorer & Soldier): crisp 6,200 tris + 1024px HD textures (3x faster mobile skinning!)
-    if any(k in name_lower for k in ("explorer", "soldier", "male modell")):
+    # 1. Playable Heroes (Soldier, Explorer & Fantasy Character): crisp 6,200 tris + 1024px HD textures!
+    if any(k in name_lower for k in ("soldier", "explorer", "fantasy character", "fantasy_character", "male modell")):
         if info["tris"] > 7200 or info["size_mb"] > 1.8:
             return {"target_tris": 6200, "max_tex": 1024, "keep_rig": True, "alpha_clip": False, "join": False, "jpeg": True}
         return None
@@ -214,13 +214,11 @@ def get_optimization_plan(name_lower: str, info: dict):
     if "crystal" in name_lower:
         return {"target_tris": 2200, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False, "join": False, "jpeg": True}
 
-    # 6. Powerups & Coins: Shield joined from 9 meshes -> 1 mesh (900 tris, 256px)!
+    # 6. Powerups & Coins (Shield/2X/Boost/Revive use crisp glowing PNG stickers; Coin & Magnet use ultra-light 3D!)
     if "coin" in name_lower:
         if info["tris"] > 600 or info["size_mb"] > 0.2:
             return {"target_tris": 450, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
         return None
-    if any(k in name_lower for k in ("shild", "shield", "caps")):
-        return {"target_tris": 900, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
     if "magnet" in name_lower:
         if info["tris"] > 500:
             return {"target_tris": 400, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}

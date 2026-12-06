@@ -56,22 +56,25 @@ var player_xp: int = 120
 var player_level: int = 1
 var camera_shake: float = 0.0
 
-var selected_character_id: String = "explorer"
-var selected_character_name: String = "Explorer"
+var selected_character_id: String = "soldier"
+var selected_character_name: String = "Soldier"
 var selected_mode: int = 0 # 0 = Temple Run, 1 = Jungle Run, 2 = Sky Run
 var quality_mode: int = 1
-var difficulty_mode: int = 1
+var difficulty_mode: int = 1 # 0 = Easy, 1 = Medium, 2 = Hard
+var _diff_pwr_mult: float = 1.0
+var _diff_score_mult: float = 1.25
 var show_fps: bool = false
 var sound_enabled: bool = true
 var music_enabled: bool = true
 
-# Upgrades & Shop inventory (Fox/Werewolf removed from Hero roster — Chaser only!)
+# Upgrades & Shop inventory (Soldier = Main Hero + Fantasy Hero + Explorer!)
 var upgrade_health_lvl: int = 1
 var upgrade_speed_lvl: int = 1
 var upgrade_defense_lvl: int = 1
 var owned_items: Dictionary = {
-	"char_explorer": true,
 	"char_soldier": true,
+	"char_fantasy_warrior": true,
+	"char_explorer": true,
 	"skin_classic": true,
 	"weapon_none": true
 }
@@ -79,16 +82,23 @@ var equipped_skin: String = "skin_classic"
 var equipped_weapon: String = "weapon_none"
 var daily_claimed_day: String = ""
 
-# Active run powerups (4 powers!) & revive state
+# Active run powerups (5 color-coded powers!) & 4-5 min Diamond Heart Revival state
 var shield_timer: float = 0.0
 var magnet_timer: float = 0.0
 var boost_timer: float = 0.0
 var mult_timer: float = 0.0
+var extra_revives: int = 0
+var run_elapsed_sec: float = 0.0
+var next_revive_spawn_sec: float = 255.0
 var revive_used_this_run: bool = false
 var _vis_sh: bool = false
 var _vis_mg: bool = false
 var _vis_bs: bool = false
 var _vis_mx: bool = false
+var _vis_rv: bool = false
+
+# First-time new-user gesture hints (shown once per obstacle type & persisted)
+var tut_seen: Dictionary = {}
 
 # Loading & 3.0s Forward Scenic Jungle Tour state
 var _world_loaded: bool = false
@@ -138,20 +148,32 @@ func _apply_quality_mode(mode: int) -> void:
 		spawner.call("set_quality_mode", quality_mode)
 
 func _apply_difficulty_tuning() -> void:
+	difficulty_mode = clampi(difficulty_mode, 0, 2)
 	var speed_bonus: float = float(upgrade_speed_lvl - 1) * 0.55
 	match difficulty_mode:
 		0:
-			start_speed = 21.5 + speed_bonus * 0.6
-			max_speed = 34.0 + speed_bonus
-			speed_accel = 0.45
+			# EASY: Relaxed pace, longer glowing powers, gentler bridge frequency
+			start_speed = 20.5 + speed_bonus * 0.55
+			max_speed = 32.5 + speed_bonus
+			speed_accel = 0.40
+			_diff_pwr_mult = 1.25
+			_diff_score_mult = 1.0
 		1:
-			start_speed = 25.5 + speed_bonus * 0.6
+			# MEDIUM: Crisp temple adventure pace, balanced bridges & rewards
+			start_speed = 25.5 + speed_bonus * 0.60
 			max_speed = 43.0 + speed_bonus
 			speed_accel = 0.62
+			_diff_pwr_mult = 1.0
+			_diff_score_mult = 1.25
 		_:
-			start_speed = 29.0 + speed_bonus * 0.6
-			max_speed = 48.0 + speed_bonus
-			speed_accel = 0.78
+			# HARD: High-speed adrenaline, frequent broken/single bridges, +60% score bonus!
+			start_speed = 29.5 + speed_bonus * 0.65
+			max_speed = 49.0 + speed_bonus
+			speed_accel = 0.80
+			_diff_pwr_mult = 0.88
+			_diff_score_mult = 1.60
+	if is_instance_valid(spawner):
+		spawner.call("set_difficulty_mode", difficulty_mode)
 
 func _setup_environment_and_lights() -> void:
 	var env := Environment.new()
@@ -286,8 +308,11 @@ func _setup_world_nodes() -> void:
 	spawner.connect("magnet_collected", _on_magnet_collected)
 	spawner.connect("boost_collected", _on_boost_collected)
 	spawner.connect("multiplier_collected", _on_multiplier_collected)
+	spawner.connect("revive_collected", _on_revive_collected)
+	spawner.connect("hazard_warning", _on_hazard_warning)
 	spawner.connect("environment_progress", _on_environment_progress)
 	spawner.call("set_quality_mode", quality_mode)
+	spawner.call("set_difficulty_mode", difficulty_mode)
 
 	player = CharacterBody3D.new()
 	player.set_script(PlayerScript)
@@ -359,19 +384,24 @@ func _on_get_started_pressed() -> void:
 	_loading_min_timer = 0.0
 	hud.call("show_loading", _world_pct, _world_ready_text)
 
+func _is_valid_hero_id(cid: String) -> bool:
+	return cid == "soldier" or cid == "fantasy_warrior" or cid == "explorer"
+
 func _sync_powerup_visuals(force: bool = false) -> void:
 	var sh: bool = shield_timer > 0.0
 	var mg: bool = magnet_timer > 0.0
 	var bs: bool = boost_timer > 0.0
 	var mx: bool = mult_timer > 0.0
-	if not force and sh == _vis_sh and mg == _vis_mg and bs == _vis_bs and mx == _vis_mx:
+	var rv: bool = extra_revives > 0
+	if not force and sh == _vis_sh and mg == _vis_mg and bs == _vis_bs and mx == _vis_mx and rv == _vis_rv:
 		return
 	_vis_sh = sh
 	_vis_mg = mg
 	_vis_bs = bs
 	_vis_mx = mx
+	_vis_rv = rv
 	if is_instance_valid(player):
-		player.call("set_powerup_visuals", sh, mg, bs, mx)
+		player.call("set_powerup_visuals", sh, mg, bs, mx, rv)
 
 func _open_welcome_page() -> void:
 	get_tree().paused = false
@@ -397,6 +427,7 @@ func _open_home_page() -> void:
 	magnet_timer = 0.0
 	boost_timer = 0.0
 	mult_timer = 0.0
+	extra_revives = 0
 	AudioManager.set_gameplay_intensity(false)
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
@@ -412,7 +443,7 @@ func _open_mode_select_page() -> void:
 	if not _world_loaded:
 		return
 	current_page = GamePage.MODE_SELECT
-	hud.call("show_mode_select", selected_mode, total_coins, total_diamonds)
+	hud.call("show_mode_select", selected_mode, total_coins, total_diamonds, difficulty_mode)
 
 func _on_mode_play_pressed(mode_id: int) -> void:
 	_apply_mode_theme(mode_id)
@@ -470,7 +501,7 @@ func _open_settings_page() -> void:
 	hud.call("show_settings")
 
 func _on_character_selected(char_id: String) -> void:
-	var clean_id: String = char_id if (char_id == "explorer" or char_id == "soldier") else "explorer"
+	var clean_id: String = char_id if _is_valid_hero_id(char_id) else "soldier"
 	selected_character_id = clean_id
 	player.call("select_character", clean_id)
 	_save_data()
@@ -537,7 +568,7 @@ func _on_shop_buy_item(item_id: String, cost: int, currency: String) -> void:
 		return
 
 	if bool(owned_items.get(item_id, false)):
-		if item_id == "char_explorer" or item_id == "char_soldier":
+		if item_id == "char_explorer" or item_id == "char_soldier" or item_id == "char_fantasy_warrior":
 			_on_character_selected(item_id.replace("char_", ""))
 		elif item_id.begins_with("skin_"):
 			equipped_skin = item_id
@@ -563,7 +594,7 @@ func _on_shop_buy_item(item_id: String, cost: int, currency: String) -> void:
 		equipped_skin = item_id
 	elif item_id.begins_with("weapon_"):
 		equipped_weapon = item_id
-	elif item_id == "char_explorer" or item_id == "char_soldier":
+	elif item_id == "char_explorer" or item_id == "char_soldier" or item_id == "char_fantasy_warrior":
 		_on_character_selected(item_id.replace("char_", ""))
 	AudioManager.play_level_up()
 	_save_data()
@@ -641,6 +672,10 @@ func _start_run_with_intro() -> void:
 	magnet_timer = 6.0 if equipped_weapon == "weapon_magnet_start" else 0.0
 	boost_timer = 0.0
 	mult_timer = 0.0
+	extra_revives = 0
+	run_elapsed_sec = 0.0
+	# Spawn the rare glowing Diamond Revival Heart every 4 to 5 minutes (240-300 seconds)!
+	next_revive_spawn_sec = randf_range(240.0, 300.0)
 
 	AudioManager.set_gameplay_intensity(true)
 	player.call("reset_player")
@@ -720,37 +755,60 @@ func _on_coin_collected() -> void:
 func _on_shield_collected() -> void:
 	if not is_running or is_game_over:
 		return
-	shield_timer = 8.5 + float(upgrade_defense_lvl - 1) * 1.4
+	shield_timer = (8.5 + float(upgrade_defense_lvl - 1) * 1.4) * _diff_pwr_mult
 	_sync_powerup_visuals(true)
 	AudioManager.play_powerup()
-	hud.call("show_toast", "SHIELD ACTIVE! SMASH OBSTACLES!")
+	hud.call("show_toast", "CYAN SHIELD ACTIVE! SMASH OBSTACLES!")
 
 func _on_magnet_collected() -> void:
 	if not is_running or is_game_over:
 		return
-	magnet_timer = 10.0 + float(upgrade_speed_lvl - 1) * 1.4
+	magnet_timer = (10.0 + float(upgrade_speed_lvl - 1) * 1.4) * _diff_pwr_mult
 	_sync_powerup_visuals(true)
 	AudioManager.play_powerup()
-	hud.call("show_toast", "COIN MAGNET! ALL LANES PULLED!")
+	hud.call("show_toast", "PURPLE MAGNET! ALL LANES PULLED!")
 
 func _on_boost_collected() -> void:
 	if not is_running or is_game_over:
 		return
-	boost_timer = 5.5 + float(upgrade_speed_lvl - 1) * 0.45
+	boost_timer = (5.8 + float(upgrade_speed_lvl - 1) * 0.45) * _diff_pwr_mult
 	camera_shake = 0.14
 	_sync_powerup_visuals(true)
 	if is_instance_valid(chaser):
 		chaser.call("surge_back", 6.5)
 	AudioManager.play_powerup()
-	hud.call("show_toast", "TURBO SPEED BOOST! INVINCIBLE RUSH!")
+	hud.call("show_toast", "SPEED RUSH ACTIVE! INVINCIBLE TURBO!")
 
 func _on_multiplier_collected() -> void:
 	if not is_running or is_game_over:
 		return
-	mult_timer = 10.5 + float(upgrade_health_lvl - 1) * 0.85
+	mult_timer = (11.0 + float(upgrade_health_lvl - 1) * 0.85) * _diff_pwr_mult
 	_sync_powerup_visuals(true)
 	AudioManager.play_powerup()
-	hud.call("show_toast", "2X SCORE & COINS MULTIPLIER!")
+	hud.call("show_toast", "2X GOLD COINS & DOUBLE SCORE!")
+
+func _on_revive_collected() -> void:
+	if not is_running or is_game_over:
+		return
+	extra_revives += 1
+	player.call("trigger_revive_burst")
+	_sync_powerup_visuals(true)
+	AudioManager.play_level_up()
+	hud.call("show_hazard_banner", "♥ DIAMOND HEART COLLECTED! (+1 FREE REVIVE)", Color(0.26, 0.64, 1.0), 2.8)
+
+func _on_hazard_warning(code: String, text: String, col: Color) -> void:
+	if not is_running or is_game_over:
+		return
+	# Broken Bridges & Single-Lane Narrow Bridges ALWAYS show a clear advance indication!
+	if code == "gap" or code == "narrow":
+		tut_seen[code] = true
+		hud.call("show_hazard_banner", text, col, 2.3)
+		return
+	# New-user obstacle gesture guidance (Left/Right/Jump/Slide) shown ONCE per obstacle type!
+	if not bool(tut_seen.get(code, false)):
+		tut_seen[code] = true
+		_save_data()
+		hud.call("show_hazard_banner", "GUIDE: " + text, col, 2.9)
 
 func _on_obstacle_hit() -> void:
 	if not is_running or is_game_over:
@@ -772,8 +830,8 @@ func _on_obstacle_hit() -> void:
 		hud.call("show_toast", "SHIELD SAVED YOU!")
 		return
 
-	# Offer Revive once per run before Game Over!
-	if not revive_used_this_run:
+	# Offer Revive if player collected a Diamond Revival Heart OR hasn't used standard 1x revive!
+	if extra_revives > 0 or not revive_used_this_run:
 		_trigger_revive_prompt()
 	else:
 		_trigger_game_over()
@@ -789,24 +847,31 @@ func _trigger_revive_prompt() -> void:
 	player.call("trigger_crash")
 	if is_instance_valid(chaser):
 		chaser.call("catch_player", player.position.x)
-	hud.call("show_revive")
+	hud.call("show_revive", extra_revives)
 
 func _on_revive_accepted() -> void:
-	revive_used_this_run = true
+	var used_heart: bool = false
+	if extra_revives > 0:
+		extra_revives -= 1
+		used_heart = true
+	else:
+		revive_used_this_run = true
 	current_page = GamePage.PLAYING
 	is_running = true
 	is_game_over = false
-	shield_timer = 4.0 + float(upgrade_health_lvl - 1) * 0.5
+	shield_timer = 4.5 + float(upgrade_health_lvl - 1) * 0.5
 	spawner.call("clear_obstacles_near_player")
 	spawner.call("set_animations_active", true)
 	player.call("revive_player", run_speed)
+	if used_heart:
+		player.call("trigger_revive_burst")
 	_sync_powerup_visuals(true)
 	if is_instance_valid(chaser):
 		chaser.call("surge_back", 6.0)
 	AudioManager.play_revive()
 	AudioManager.set_gameplay_intensity(true)
 	hud.call("show_playing")
-	hud.call("show_toast", "REVIVED WITH PROTECTIVE SHIELD!")
+	hud.call("show_toast", "♥ DIAMOND HEART REVIVED YOU!" if used_heart else "REVIVED WITH PROTECTIVE SHIELD!")
 
 func _on_revive_declined() -> void:
 	_trigger_game_over()
@@ -852,6 +917,10 @@ func _process(delta: float) -> void:
 
 	if current_page == GamePage.PLAYING and is_running and not is_game_over:
 		run_speed = minf(max_speed, run_speed + dt * speed_accel)
+		run_elapsed_sec += dt
+		if run_elapsed_sec >= next_revive_spawn_sec:
+			spawner.call("queue_revive_spawn")
+			next_revive_spawn_sec = run_elapsed_sec + randf_range(240.0, 300.0)
 		if shield_timer > 0.0:
 			shield_timer = maxf(0.0, shield_timer - dt)
 		if magnet_timer > 0.0:
@@ -861,18 +930,18 @@ func _process(delta: float) -> void:
 		if mult_timer > 0.0:
 			mult_timer = maxf(0.0, mult_timer - dt)
 
-		var eff_speed: float = run_speed + (12.5 if boost_timer > 0.0 else 0.0)
+		var eff_speed: float = run_speed + (13.0 if boost_timer > 0.0 else 0.0)
 		_sync_powerup_visuals()
 		player.call("set_running_state", true, eff_speed)
 		distance_traveled += eff_speed * dt
 		spawner.call("advance_track", dt, eff_speed, player.position, bool(player.get("is_sliding")), shield_timer > 0.0, magnet_timer > 0.0, boost_timer > 0.0)
 		if is_instance_valid(chaser):
 			chaser.call("update_chaser", dt, player.position, eff_speed)
-		var score_mult: float = 1.0 + float(upgrade_health_lvl - 1) * 0.12
+		var score_mult: float = (1.0 + float(upgrade_health_lvl - 1) * 0.12) * _diff_score_mult
 		var pwr_mult: float = 2.0 if mult_timer > 0.0 else 1.0
 		run_score_float += eff_speed * dt * 2.0 * score_mult * pwr_mult
 		var score: int = int(run_score_float) + coins_collected * 25
-		hud.call("update_score", score, int(distance_traveled), coins_collected, shield_timer, magnet_timer, boost_timer, mult_timer)
+		hud.call("update_score", score, int(distance_traveled), coins_collected, shield_timer, magnet_timer, boost_timer, mult_timer, extra_revives)
 
 	# Smooth frame-rate independent cinematic camera framing
 	var shake_offset := Vector3.ZERO
@@ -948,6 +1017,7 @@ func _trigger_game_over() -> void:
 	magnet_timer = 0.0
 	boost_timer = 0.0
 	mult_timer = 0.0
+	extra_revives = 0
 	_sync_powerup_visuals(true)
 	if is_instance_valid(spawner):
 		spawner.call("set_animations_active", false)
@@ -1023,9 +1093,9 @@ func _load_save_data() -> void:
 		total_runs = maxi(0, _cfg_int(cfg, "stats", "total_runs", 0))
 		player_xp = maxi(0, _cfg_int(cfg, "stats", "player_xp", 120))
 		player_level = maxi(1, _cfg_int(cfg, "stats", "player_level", 1))
-		var loaded_char: String = _cfg_str(cfg, "player", "character_id", "explorer")
-		# Fox/Werewolf is Chaser-only now: force valid human Hero!
-		selected_character_id = loaded_char if (loaded_char == "explorer" or loaded_char == "soldier") else "explorer"
+		var loaded_char: String = _cfg_str(cfg, "player", "character_id", "soldier")
+		# Soldier is primary default hero; also allow Fantasy Hero & Explorer!
+		selected_character_id = loaded_char if _is_valid_hero_id(loaded_char) else "soldier"
 		selected_mode = clampi(_cfg_int(cfg, "player", "selected_mode", 0), 0, 2)
 		upgrade_health_lvl = clampi(_cfg_int(cfg, "upgrades", "health", 1), 1, 10)
 		upgrade_speed_lvl = clampi(_cfg_int(cfg, "upgrades", "speed", 1), 1, 10)
@@ -1048,10 +1118,16 @@ func _load_save_data() -> void:
 					if k_str != "char_werewolf" and bool((legacy_owned as Dictionary)[k_var]):
 						owned_items[k_str] = true
 
-		owned_items["char_explorer"] = true
 		owned_items["char_soldier"] = true
+		owned_items["char_fantasy_warrior"] = true
+		owned_items["char_explorer"] = true
 		owned_items["skin_classic"] = true
 		owned_items["weapon_none"] = true
+
+		var tut_keys: Variant = cfg.get_value("tutorial", "seen_keys", null)
+		if tut_keys is PackedStringArray:
+			for tk: String in (tut_keys as PackedStringArray):
+				tut_seen[tk] = true
 
 		quality_mode = clampi(_cfg_int(cfg, "settings", "quality_mode", 1), 0, 2)
 		difficulty_mode = clampi(_cfg_int(cfg, "settings", "difficulty_mode", 1), 0, 2)
@@ -1126,6 +1202,11 @@ func _save_data() -> void:
 		if k_str != "char_werewolf" and bool(owned_items[k_var]):
 			owned_keys.append(k_str)
 	cfg.set_value("shop", "owned_keys", owned_keys)
+	var tut_keys := PackedStringArray()
+	for tk_var: Variant in tut_seen.keys():
+		if bool(tut_seen[tk_var]):
+			tut_keys.append(String(tk_var))
+	cfg.set_value("tutorial", "seen_keys", tut_keys)
 	cfg.set_value("rewards", "daily_day", daily_claimed_day)
 	cfg.set_value("settings", "quality_mode", quality_mode)
 	cfg.set_value("settings", "difficulty_mode", difficulty_mode)

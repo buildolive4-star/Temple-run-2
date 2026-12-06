@@ -71,7 +71,7 @@ var run_cycle: float = 0.0
 var showcase_yaw: float = 0.0
 var _idle_frame: int = 0
 
-var selected_character_id: String = "explorer"
+var selected_character_id: String = "soldier"
 var loaded_model_path: String = "Loading..."
 var character_catalog: Array[Dictionary] = []
 
@@ -101,6 +101,7 @@ var _was_on_floor: bool = true
 var _shield_aura: Node3D
 var _shield_ring_a: MeshInstance3D
 var _shield_ring_b: MeshInstance3D
+var _shield_ring_c: MeshInstance3D
 var _magnet_aura: Node3D
 var _magnet_ring: MeshInstance3D
 var _magnet_orb_a: MeshInstance3D
@@ -108,15 +109,22 @@ var _magnet_orb_b: MeshInstance3D
 var _boost_aura: Node3D
 var _boost_ring_a: MeshInstance3D
 var _boost_ring_b: MeshInstance3D
+var _boost_ring_c: MeshInstance3D
 var _mult_aura: Node3D
+var _mult_ring_base: MeshInstance3D
+var _revive_aura: Node3D
+var _revive_ring_a: MeshInstance3D
+var _revive_ring_b: MeshInstance3D
 var _showcase_pedestal: Node3D
 var _pedestal_ring: MeshInstance3D
 var _shield_visual_on: bool = false
 var _magnet_visual_on: bool = false
 var _boost_visual_on: bool = false
 var _mult_visual_on: bool = false
+var _revive_visual_on: bool = false
 var _aura_time: float = 0.0
 var _shield_burst_timer: float = 0.0
+var _revive_burst_timer: float = 0.0
 
 var _touch_start: Vector2 = Vector2.ZERO
 var _touch_active: bool = false
@@ -186,15 +194,7 @@ func _find_model_by_keywords(exact_paths: Array[String], keywords: Array[String]
 func _discover_characters() -> void:
 	character_catalog.clear()
 
-	var explorer_path: String = _find_model_by_keywords(
-		[
-			"res://male explorer 3d model.glb",
-			"res://processed/models/male_explorer.glb",
-			"res://Asset/male explorer 3d model.glb"
-		],
-		["explorer", "male modell", "male_modell"]
-	)
-
+	# 1. MAIN HERO: Soldier (default primary hero!)
 	var soldier_path: String = _find_model_by_keywords(
 		[
 			"res://soldier character 3d model_Clone1 (1).glb",
@@ -204,6 +204,46 @@ func _discover_characters() -> void:
 		["soldier"]
 	)
 
+	# 2. NEW HERO: Fantasy Warrior (auto-detects fantasy character 3d model_Clone1.glb!)
+	var fantasy_path: String = _find_model_by_keywords(
+		[
+			"res://fantasy character 3d model_Clone1.glb",
+			"res://processed/models/fantasy_character.glb",
+			"res://Asset/fantasy character 3d model_Clone1.glb"
+		],
+		["fantasy character", "fantasy_character", "fantasy"]
+	)
+
+	# 3. CLASSIC HERO: Explorer
+	var explorer_path: String = _find_model_by_keywords(
+		[
+			"res://male explorer 3d model.glb",
+			"res://processed/models/male_explorer.glb",
+			"res://Asset/male explorer 3d model.glb"
+		],
+		["explorer", "male modell", "male_modell"]
+	)
+
+	character_catalog.append({
+		"id": "soldier",
+		"name": "Soldier",
+		"title": "Main Commando Hero",
+		"path": soldier_path,
+		"available": soldier_path != "",
+		"height": 1.90,
+		"accent": Color(0.28, 0.90, 0.46)
+	})
+
+	character_catalog.append({
+		"id": "fantasy_warrior",
+		"name": "Fantasy Hero",
+		"title": "Mythic Warrior",
+		"path": fantasy_path,
+		"available": fantasy_path != "",
+		"height": 1.90,
+		"accent": Color(0.96, 0.46, 1.0)
+	})
+
 	character_catalog.append({
 		"id": "explorer",
 		"name": "Explorer",
@@ -212,16 +252,6 @@ func _discover_characters() -> void:
 		"available": explorer_path != "",
 		"height": 1.85,
 		"accent": Color(0.18, 0.84, 0.94)
-	})
-
-	character_catalog.append({
-		"id": "soldier",
-		"name": "Soldier",
-		"title": "Tactical Commando",
-		"path": soldier_path,
-		"available": soldier_path != "",
-		"height": 1.90,
-		"accent": Color(0.32, 0.86, 0.48)
 	})
 
 func get_character_catalog() -> Array[Dictionary]:
@@ -234,13 +264,13 @@ func _get_character_entry(char_id: String) -> Dictionary:
 	if not character_catalog.is_empty():
 		return character_catalog[0]
 	return {
-		"id": "explorer",
-		"name": "Explorer",
-		"title": "Temple Adventurer",
+		"id": "soldier",
+		"name": "Soldier",
+		"title": "Main Commando Hero",
 		"path": "",
 		"available": false,
-		"height": 1.85,
-		"accent": Color(0.18, 0.84, 0.94)
+		"height": 1.90,
+		"accent": Color(0.28, 0.90, 0.46)
 	}
 
 func select_character(char_id: String) -> void:
@@ -577,7 +607,7 @@ func _build_powerup_auras_and_pedestal() -> void:
 	ring_mesh.rings = 20
 	ring_mesh.ring_segments = 6
 	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = Color(0.36, 0.96, 1.0)
+	ring_mat.albedo_color = Color(0.16, 0.95, 1.0)
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_shield_ring_a = MeshInstance3D.new()
 	_shield_ring_a.mesh = ring_mesh
@@ -591,20 +621,32 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_shield_ring_b.rotation_degrees = Vector3(68.0, 0.0, 35.0)
 	_shield_ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_shield_aura.add_child(_shield_ring_b)
+
+	var shield_base_mesh := TorusMesh.new()
+	shield_base_mesh.inner_radius = 0.86
+	shield_base_mesh.outer_radius = 0.96
+	shield_base_mesh.rings = 16
+	shield_base_mesh.ring_segments = 6
+	_shield_ring_c = MeshInstance3D.new()
+	_shield_ring_c.mesh = shield_base_mesh
+	_shield_ring_c.material_override = ring_mat
+	_shield_ring_c.position = Vector3(0.0, -0.82, 0.0)
+	_shield_ring_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shield_aura.add_child(_shield_ring_c)
 	add_child(_shield_aura)
 
-	# 2. Golden-Magenta Coin Magnet Energy Aura + Orbiting Sparks (OPAQUE for 60 FPS!)
+	# 2. Neon Purple-Magenta Coin Magnet Energy Aura + Orbiting Spheres (OPAQUE 60 FPS!)
 	_magnet_aura = Node3D.new()
 	_magnet_aura.visible = false
 	_magnet_aura.position = Vector3(0.0, 1.02, 0.0)
 
 	var mag_ring_mesh := TorusMesh.new()
-	mag_ring_mesh.inner_radius = 0.88
-	mag_ring_mesh.outer_radius = 0.915
+	mag_ring_mesh.inner_radius = 0.90
+	mag_ring_mesh.outer_radius = 0.98
 	mag_ring_mesh.rings = 16
 	mag_ring_mesh.ring_segments = 6
 	var mag_mat := StandardMaterial3D.new()
-	mag_mat.albedo_color = Color(1.0, 0.80, 0.16)
+	mag_mat.albedo_color = Color(0.88, 0.24, 1.0)
 	mag_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_magnet_ring = MeshInstance3D.new()
 	_magnet_ring.mesh = mag_ring_mesh
@@ -613,76 +655,131 @@ func _build_powerup_auras_and_pedestal() -> void:
 	_magnet_aura.add_child(_magnet_ring)
 
 	var orb_mesh := SphereMesh.new()
-	orb_mesh.radius = 0.10
-	orb_mesh.height = 0.20
+	orb_mesh.radius = 0.12
+	orb_mesh.height = 0.24
 	orb_mesh.radial_segments = 6
 	orb_mesh.rings = 3
 	var orb_mat := StandardMaterial3D.new()
-	orb_mat.albedo_color = Color(1.0, 0.28, 0.74)
+	orb_mat.albedo_color = Color(1.0, 0.34, 0.94)
 	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_magnet_orb_a = MeshInstance3D.new()
 	_magnet_orb_a.mesh = orb_mesh
 	_magnet_orb_a.material_override = orb_mat
-	_magnet_orb_a.position = Vector3(0.92, 0.15, 0.0)
+	_magnet_orb_a.position = Vector3(0.96, 0.18, 0.0)
 	_magnet_orb_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magnet_aura.add_child(_magnet_orb_a)
 
 	_magnet_orb_b = MeshInstance3D.new()
 	_magnet_orb_b.mesh = orb_mesh
 	_magnet_orb_b.material_override = orb_mat
-	_magnet_orb_b.position = Vector3(-0.92, -0.15, 0.0)
+	_magnet_orb_b.position = Vector3(-0.96, -0.18, 0.0)
 	_magnet_orb_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magnet_aura.add_child(_magnet_orb_b)
 	add_child(_magnet_aura)
 
-	# 3. Turbo Speed Boost Golden Flame Rings (OPAQUE for 60 FPS!)
+	# 3. Fiery Red-Orange Speed Boost Aura Rings Around Character (OPAQUE 60 FPS!)
 	_boost_aura = Node3D.new()
 	_boost_aura.visible = false
 	_boost_aura.position = Vector3(0.0, 0.96, 0.0)
 	var boost_ring_mesh := TorusMesh.new()
-	boost_ring_mesh.inner_radius = 0.78
-	boost_ring_mesh.outer_radius = 0.83
+	boost_ring_mesh.inner_radius = 0.80
+	boost_ring_mesh.outer_radius = 0.89
 	boost_ring_mesh.rings = 16
 	boost_ring_mesh.ring_segments = 6
 	var boost_mat := StandardMaterial3D.new()
-	boost_mat.albedo_color = Color(1.0, 0.58, 0.10)
+	boost_mat.albedo_color = Color(1.0, 0.24, 0.12)
 	boost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var boost_hot_mat := StandardMaterial3D.new()
+	boost_hot_mat.albedo_color = Color(1.0, 0.56, 0.10)
+	boost_hot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
 	_boost_ring_a = MeshInstance3D.new()
 	_boost_ring_a.mesh = boost_ring_mesh
 	_boost_ring_a.material_override = boost_mat
 	_boost_ring_a.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	_boost_ring_a.position = Vector3(0.0, 0.0, 0.35)
+	_boost_ring_a.position = Vector3(0.0, 0.0, 0.22)
 	_boost_ring_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_boost_aura.add_child(_boost_ring_a)
 
 	_boost_ring_b = MeshInstance3D.new()
 	_boost_ring_b.mesh = boost_ring_mesh
-	_boost_ring_b.material_override = boost_mat
+	_boost_ring_b.material_override = boost_hot_mat
 	_boost_ring_b.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	_boost_ring_b.position = Vector3(0.0, 0.0, 0.78)
-	_boost_ring_b.scale = Vector3(0.75, 0.75, 0.75)
+	_boost_ring_b.position = Vector3(0.0, 0.0, 0.72)
+	_boost_ring_b.scale = Vector3(0.76, 0.76, 0.76)
 	_boost_ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_boost_aura.add_child(_boost_ring_b)
+
+	_boost_ring_c = MeshInstance3D.new()
+	_boost_ring_c.mesh = boost_ring_mesh
+	_boost_ring_c.material_override = boost_mat
+	_boost_ring_c.position = Vector3(0.0, -0.78, 0.0)
+	_boost_ring_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_boost_aura.add_child(_boost_ring_c)
 	add_child(_boost_aura)
 
-	# 4. 2X Multiplier Emerald-Gold Crown Halo (OPAQUE for 60 FPS!)
+	# 4. Royal Golden 2X Coin Multiplier Crown + Body Ring Aura (OPAQUE 60 FPS!)
 	_mult_aura = Node3D.new()
 	_mult_aura.visible = false
-	_mult_aura.position = Vector3(0.0, 2.08, 0.0)
+	_mult_aura.position = Vector3(0.0, 0.0, 0.0)
 	var halo_mesh := TorusMesh.new()
-	halo_mesh.inner_radius = 0.34
-	halo_mesh.outer_radius = 0.39
+	halo_mesh.inner_radius = 0.40
+	halo_mesh.outer_radius = 0.48
 	halo_mesh.rings = 14
 	halo_mesh.ring_segments = 6
 	var halo_mat := StandardMaterial3D.new()
-	halo_mat.albedo_color = Color(0.24, 1.0, 0.54)
+	halo_mat.albedo_color = Color(1.0, 0.84, 0.14)
 	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var halo_mi := MeshInstance3D.new()
 	halo_mi.mesh = halo_mesh
 	halo_mi.material_override = halo_mat
+	halo_mi.position = Vector3(0.0, 2.08, 0.0)
 	halo_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_mult_aura.add_child(halo_mi)
+
+	var gold_body_ring := TorusMesh.new()
+	gold_body_ring.inner_radius = 0.84
+	gold_body_ring.outer_radius = 0.92
+	gold_body_ring.rings = 16
+	gold_body_ring.ring_segments = 6
+	_mult_ring_base = MeshInstance3D.new()
+	_mult_ring_base.mesh = gold_body_ring
+	_mult_ring_base.material_override = halo_mat
+	_mult_ring_base.position = Vector3(0.0, 0.95, 0.0)
+	_mult_ring_base.rotation_degrees = Vector3(22.0, 0.0, 18.0)
+	_mult_ring_base.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mult_aura.add_child(_mult_ring_base)
 	add_child(_mult_aura)
+
+	# 5. Sapphire-Blue Diamond Heart Revival Aura (Glows around character when Extra Life is stored/triggered!)
+	_revive_aura = Node3D.new()
+	_revive_aura.visible = false
+	_revive_aura.position = Vector3(0.0, 0.98, 0.0)
+	var rev_ring_mesh := TorusMesh.new()
+	rev_ring_mesh.inner_radius = 0.92
+	rev_ring_mesh.outer_radius = 1.00
+	rev_ring_mesh.rings = 16
+	rev_ring_mesh.ring_segments = 6
+	var rev_mat := StandardMaterial3D.new()
+	rev_mat.albedo_color = Color(0.26, 0.64, 1.0)
+	rev_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_revive_ring_a = MeshInstance3D.new()
+	_revive_ring_a.mesh = rev_ring_mesh
+	_revive_ring_a.material_override = rev_mat
+	_revive_ring_a.position = Vector3(0.0, -0.78, 0.0)
+	_revive_ring_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_revive_aura.add_child(_revive_ring_a)
+
+	var rev_mat_hi := StandardMaterial3D.new()
+	rev_mat_hi.albedo_color = Color(0.68, 0.90, 1.0)
+	rev_mat_hi.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_revive_ring_b = MeshInstance3D.new()
+	_revive_ring_b.mesh = halo_mesh
+	_revive_ring_b.material_override = rev_mat_hi
+	_revive_ring_b.position = Vector3(0.0, 1.15, 0.0)
+	_revive_ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_revive_aura.add_child(_revive_ring_b)
+	add_child(_revive_aura)
 
 	# 5. Glowing Circular Golden Pedestal (Character Select & Upgrade Showcase)
 	_showcase_pedestal = Node3D.new()
@@ -727,11 +824,12 @@ func set_pedestal_visible(show_pedestal: bool) -> void:
 	if is_instance_valid(_showcase_pedestal):
 		_showcase_pedestal.visible = show_pedestal
 
-func set_powerup_visuals(shield_on: bool, magnet_on: bool, boost_on: bool = false, mult_on: bool = false) -> void:
+func set_powerup_visuals(shield_on: bool, magnet_on: bool, boost_on: bool = false, mult_on: bool = false, revive_on: bool = false) -> void:
 	_shield_visual_on = shield_on
 	_magnet_visual_on = magnet_on
 	_boost_visual_on = boost_on
 	_mult_visual_on = mult_on
+	_revive_visual_on = revive_on
 	if is_instance_valid(_shield_aura):
 		_shield_aura.visible = shield_on or (_shield_burst_timer > 0.0)
 	if is_instance_valid(_magnet_aura):
@@ -740,10 +838,16 @@ func set_powerup_visuals(shield_on: bool, magnet_on: bool, boost_on: bool = fals
 		_boost_aura.visible = boost_on
 	if is_instance_valid(_mult_aura):
 		_mult_aura.visible = mult_on
+	if is_instance_valid(_revive_aura):
+		_revive_aura.visible = revive_on or (_revive_burst_timer > 0.0)
 
 func trigger_shield_burst() -> void:
 	_shield_burst_timer = 0.45
 	_spawn_dust_burst(5)
+
+func trigger_revive_burst() -> void:
+	_revive_burst_timer = 0.85
+	_spawn_dust_burst(6)
 
 func set_showcase_mode(enabled: bool) -> void:
 	showcase_mode = enabled
@@ -766,8 +870,12 @@ func reset_player() -> void:
 	_was_on_floor = true
 	_shield_visual_on = false
 	_magnet_visual_on = false
+	_boost_visual_on = false
+	_mult_visual_on = false
+	_revive_visual_on = false
 	_shield_burst_timer = 0.0
-	set_powerup_visuals(false, false)
+	_revive_burst_timer = 0.0
+	set_powerup_visuals(false, false, false, false, false)
 	_set_collider_slide(false)
 	model_pivot.position = Vector3.ZERO
 	model_pivot.rotation = Vector3.ZERO
@@ -1155,46 +1263,65 @@ func _update_dust(dt: float) -> void:
 func _update_powerup_auras(dt: float) -> void:
 	if _shield_burst_timer > 0.0:
 		_shield_burst_timer = maxf(0.0, _shield_burst_timer - dt)
+	if _revive_burst_timer > 0.0:
+		_revive_burst_timer = maxf(0.0, _revive_burst_timer - dt)
 	if is_instance_valid(_shield_aura):
 		var show_sh: bool = _shield_visual_on or (_shield_burst_timer > 0.0)
 		_shield_aura.visible = show_sh
 		if show_sh:
-			var pulse: float = 1.0 + sin(_aura_time * 7.5) * 0.06
+			var pulse: float = 1.0 + sin(_aura_time * 7.5) * 0.07
 			if _shield_burst_timer > 0.0:
 				pulse += (_shield_burst_timer / 0.45) * 0.45
 			_shield_aura.scale = Vector3(pulse, pulse, pulse)
 			if is_instance_valid(_shield_ring_a):
-				_shield_ring_a.rotation.y += dt * 4.2
+				_shield_ring_a.rotation.y += dt * 4.4
 				_shield_ring_a.rotation.x = sin(_aura_time * 3.0) * 0.55
 			if is_instance_valid(_shield_ring_b):
-				_shield_ring_b.rotation.z -= dt * 3.6
-				_shield_ring_b.rotation.y -= dt * 2.8
+				_shield_ring_b.rotation.z -= dt * 3.8
+				_shield_ring_b.rotation.y -= dt * 3.0
+			if is_instance_valid(_shield_ring_c):
+				_shield_ring_c.rotation.y += dt * 3.2
 	if is_instance_valid(_magnet_aura):
 		_magnet_aura.visible = _magnet_visual_on
 		if _magnet_visual_on:
 			_magnet_aura.rotation.y += dt * 5.2
-			var mp: float = 1.0 + sin(_aura_time * 8.5) * 0.06
+			var mp: float = 1.0 + sin(_aura_time * 8.5) * 0.07
 			_magnet_aura.scale = Vector3(mp, mp, mp)
 			if is_instance_valid(_magnet_ring):
 				_magnet_ring.rotation.x = sin(_aura_time * 4.5) * 0.45
 			if is_instance_valid(_magnet_orb_a):
-				_magnet_orb_a.position.y = sin(_aura_time * 6.0) * 0.42
+				_magnet_orb_a.position.y = sin(_aura_time * 6.0) * 0.45
 			if is_instance_valid(_magnet_orb_b):
-				_magnet_orb_b.position.y = -sin(_aura_time * 6.0) * 0.42
+				_magnet_orb_b.position.y = -sin(_aura_time * 6.0) * 0.45
 	if is_instance_valid(_boost_aura):
 		_boost_aura.visible = _boost_visual_on
 		if _boost_visual_on:
 			var bp: float = 1.0 + sin(_aura_time * 14.0) * 0.12
 			_boost_aura.scale = Vector3(bp, bp, 1.0)
 			if is_instance_valid(_boost_ring_a):
-				_boost_ring_a.rotation.z += dt * 9.0
+				_boost_ring_a.rotation.z += dt * 9.5
 			if is_instance_valid(_boost_ring_b):
-				_boost_ring_b.rotation.z -= dt * 11.0
+				_boost_ring_b.rotation.z -= dt * 11.5
+			if is_instance_valid(_boost_ring_c):
+				_boost_ring_c.rotation.y += dt * 7.5
 	if is_instance_valid(_mult_aura):
 		_mult_aura.visible = _mult_visual_on
 		if _mult_visual_on:
-			_mult_aura.rotation.y += dt * 4.0
-			_mult_aura.position.y = 2.08 + sin(_aura_time * 5.5) * 0.08
+			_mult_aura.rotation.y += dt * 4.5
+			if is_instance_valid(_mult_ring_base):
+				_mult_ring_base.rotation.x = sin(_aura_time * 4.2) * 0.40
+	if is_instance_valid(_revive_aura):
+		var show_rv: bool = _revive_visual_on or (_revive_burst_timer > 0.0)
+		_revive_aura.visible = show_rv
+		if show_rv:
+			var rp: float = 1.0 + sin(_aura_time * 6.0) * 0.06
+			if _revive_burst_timer > 0.0:
+				rp += (_revive_burst_timer / 0.85) * 0.42
+			_revive_aura.scale = Vector3(rp, rp, rp)
+			if is_instance_valid(_revive_ring_a):
+				_revive_ring_a.rotation.y += dt * 3.0
+			if is_instance_valid(_revive_ring_b):
+				_revive_ring_b.rotation.y -= dt * 4.2
 	if is_instance_valid(_showcase_pedestal) and _showcase_pedestal.visible:
 		if is_instance_valid(_pedestal_ring):
 			_pedestal_ring.rotation.y += dt * 1.4

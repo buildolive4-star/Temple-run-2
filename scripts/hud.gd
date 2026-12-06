@@ -48,7 +48,10 @@ var page_gameover: Control
 var tex_logo: Texture2D
 var tex_welcome: Texture2D
 
-# Loading widgets
+# Welcome & Loading widgets
+var welcome_start_btn: Button
+var welcome_load_bar: ProgressBar
+var welcome_status_label: Label
 var load_bar: ProgressBar
 var load_pct_label: Label
 var load_status_label: Label
@@ -64,19 +67,20 @@ var _load_pct: int = 0
 
 # Mode select widgets
 var _mode_cards: Array[Button] = []
+var _mode_diff_btns: Array[Button] = []
 var _selected_mode_id: int = 0
 var mode_coins_label: Label
 var mode_diamonds_label: Label
 
-# Character select widgets (ONLY human heroes — Fox/Werewolf is Chaser only!)
+# Character select widgets (Soldier = Main Hero, Fantasy Hero, Explorer!)
 var char_name_label: Label
 var char_sub_label: Label
 var char_coins_label: Label
 var char_diamonds_label: Label
 var _char_buttons: Dictionary = {}
 var _char_catalog: Array[Dictionary] = []
-var _char_order: Array[String] = ["explorer", "soldier"]
-var _selected_char_id: String = "explorer"
+var _char_order: Array[String] = ["soldier", "fantasy_warrior", "explorer"]
+var _selected_char_id: String = "soldier"
 
 # Upgrade widgets
 var upg_coins_label: Label
@@ -98,7 +102,7 @@ var _shop_active_tab: int = 0
 var _shop_owned: Dictionary = {}
 var _shop_eq_skin: String = "skin_classic"
 var _shop_eq_weapon: String = "weapon_none"
-var _shop_eq_char: String = "explorer"
+var _shop_eq_char: String = "soldier"
 
 # Profile & Leaderboard widgets
 var prof_name_label: Label
@@ -138,12 +142,19 @@ var play_boost_pill: PanelContainer
 var play_boost_label: Label
 var play_mult_pill: PanelContainer
 var play_mult_label: Label
+var play_revive_pill: PanelContainer
+var play_revive_label: Label
+var hazard_panel: PanelContainer
+var hazard_label: Label
+var _hazard_timer: float = 0.0
 var _last_score: int = -1
 var _last_dist: int = -1
 var _last_coins: int = -1
 var _last_fps: int = -1
 
-# Game Over widgets
+# Revive & Game Over widgets
+var revive_sub_label: Label
+var revive_desc_label: Label
 var gameover_heading: Label
 var gameover_stats_label: Label
 
@@ -169,6 +180,10 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and is_instance_valid(toast_panel):
 			toast_panel.visible = false
+	if _hazard_timer > 0.0:
+		_hazard_timer -= delta
+		if _hazard_timer <= 0.0 and is_instance_valid(hazard_panel):
+			hazard_panel.visible = false
 
 func _make_style(bg: Color, border: Color, radius: int = 18, border_w: int = 2, pad: int = 14, shadow: bool = true) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -325,26 +340,31 @@ func _build_welcome_page(parent: Control) -> void:
 	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	dock.offset_left = 24
 	dock.offset_right = -24
-	dock.offset_top = -204
-	dock.offset_bottom = -42
-	dock.add_theme_stylebox_override("panel", _make_style(Color(0.04, 0.07, 0.14, 0.84), Color(1.0, 0.82, 0.24, 0.90), 26, 3, 18, true))
+	dock.offset_top = -248
+	dock.offset_bottom = -36
+	dock.add_theme_stylebox_override("panel", _make_style(Color(0.04, 0.07, 0.15, 0.90), Color(1.0, 0.82, 0.24, 0.94), 26, 3, 18, true))
 	page_welcome.add_child(dock)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	dock.add_child(v)
 
-	var start_btn := Button.new()
-	start_btn.text = "▶  GET STARTED"
-	start_btn.custom_minimum_size = Vector2(0, 74)
-	_style_button(start_btn, Color(0.12, 0.74, 0.26), Color(0.66, 1.0, 0.58), Color.WHITE, 28, 20)
-	start_btn.pressed.connect(func() -> void:
+	welcome_start_btn = Button.new()
+	welcome_start_btn.text = "⏳  LOADING GAME... 0%"
+	welcome_start_btn.custom_minimum_size = Vector2(0, 74)
+	_style_button(welcome_start_btn, Color(0.14, 0.44, 0.86), Color(0.54, 0.88, 1.0), Color.WHITE, 25, 20)
+	welcome_start_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		get_started_pressed.emit()
 	)
-	v.add_child(start_btn)
+	v.add_child(welcome_start_btn)
 
-	v.add_child(_make_label("★  3D ANCIENT TEMPLE & JUNGLE EDITION  •  60 FPS  ★", 14, Color(1.0, 0.92, 0.64), HORIZONTAL_ALIGNMENT_CENTER))
+	welcome_load_bar = _make_progress_bar(Color(0.16, 0.88, 0.40), 16.0)
+	welcome_load_bar.value = 8.0
+	v.add_child(welcome_load_bar)
+
+	welcome_status_label = _make_label("Preparing 3D Soldier, World & Music • Please Wait...", 14, Color(1.0, 0.92, 0.64), HORIZONTAL_ALIGNMENT_CENTER)
+	v.add_child(welcome_status_label)
 
 # ---------------------------------------------------------------------------
 # 2. LOADING SCREEN (Preloads ALL 3D GLB Models 0% -> 100%)
@@ -360,20 +380,20 @@ func _build_loading_page(parent: Control) -> void:
 		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 		bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		bg.modulate = Color(0.38, 0.42, 0.52, 1.0)
+		bg.modulate = Color(0.42, 0.46, 0.58, 1.0)
 		page_loading.add_child(bg)
 
 	var card := PanelContainer.new()
 	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.offset_left = -306
-	card.offset_right = 306
-	card.offset_top = -230
-	card.offset_bottom = 230
-	card.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.94), Color(1.0, 0.80, 0.22), 28, 3, 24, true))
+	card.offset_left = -310
+	card.offset_right = 310
+	card.offset_top = -274
+	card.offset_bottom = 274
+	card.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.94), Color(1.0, 0.82, 0.24), 28, 3, 24, true))
 	page_loading.add_child(card)
 
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
+	v.add_theme_constant_override("separation", 13)
 	card.add_child(v)
 
 	if tex_logo != null:
@@ -396,8 +416,13 @@ func _build_loading_page(parent: Control) -> void:
 	load_bar = _make_progress_bar(Color(0.16, 0.86, 0.36), 24.0)
 	v.add_child(load_bar)
 
-	load_pct_label = _make_label("0%", 23, Color(1.0, 0.90, 0.44), HORIZONTAL_ALIGNMENT_CENTER)
+	load_pct_label = _make_label("⏳ LOADING... 0%", 22, Color(1.0, 0.90, 0.44), HORIZONTAL_ALIGNMENT_CENTER)
 	v.add_child(load_pct_label)
+
+	var tip_box := PanelContainer.new()
+	tip_box.add_theme_stylebox_override("panel", _make_style(Color(0.08, 0.13, 0.24, 0.92), Color(0.28, 0.86, 1.0, 0.72), 16, 1, 10, false))
+	tip_box.add_child(_make_label("★ TIP: Grab Glowing Stickers for Speed, 2X Coins, Shield & Rare Diamond Revival!", 14, Color(0.86, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(tip_box)
 
 # ---------------------------------------------------------------------------
 # 3. AAA 3D HOME SCREEN (Logo, Currencies, Live 3D Hero, 4 Glossy Buttons)
@@ -603,20 +628,20 @@ func _build_mode_select_page(parent: Control) -> void:
 	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.offset_left = -322
 	panel.offset_right = 322
-	panel.offset_top = -356
-	panel.offset_bottom = 396
-	panel.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.90), Color(1.0, 0.80, 0.22, 0.85), 26, 2, 20, true))
+	panel.offset_top = -384
+	panel.offset_bottom = 424
+	panel.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.90), Color(1.0, 0.80, 0.22, 0.85), 26, 2, 18, true))
 	page_mode_select.add_child(panel)
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 16)
+	box.add_theme_constant_override("separation", 12)
 	panel.add_child(box)
 
-	box.add_child(_make_label("SELECT ADVENTURE MODE", 32, Color(1.0, 0.86, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
-	box.add_child(_make_label("Includes Cinematic Jungle & Temple Tour Before Every Run!", 15, Color(0.84, 0.92, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_make_label("SELECT ADVENTURE MODE", 30, Color(1.0, 0.86, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_make_label("Choose World & Difficulty (Easy / Medium / Hard)", 15, Color(0.84, 0.92, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
 
 	var modes: Array[Dictionary] = [
-		{"id": 0, "title": "★  TEMPLE RUN", "desc": "Golden Sunrise • Sacred Mandirs • Demon Temple Gate", "bg": Color(0.30, 0.20, 0.05, 0.95), "border": Color(1.0, 0.82, 0.22)},
+		{"id": 0, "title": "★  TEMPLE RUN", "desc": "Golden Sunrise • Sacred Mandirs • Broken & Narrow Bridges", "bg": Color(0.30, 0.20, 0.05, 0.95), "border": Color(1.0, 0.82, 0.22)},
 		{"id": 1, "title": "♦  JUNGLE RUN", "desc": "Lush Emerald Forest • Ancient Trees & Wild Bamboo", "bg": Color(0.06, 0.28, 0.14, 0.95), "border": Color(0.28, 0.96, 0.46)},
 		{"id": 2, "title": "⚡  SKY RUN", "desc": "Radiant Celestial Horizon • Bright Azure Temple Path", "bg": Color(0.06, 0.22, 0.40, 0.95), "border": Color(0.34, 0.86, 1.0)}
 	]
@@ -625,8 +650,8 @@ func _build_mode_select_page(parent: Control) -> void:
 		var mid: int = int(m["id"])
 		var card_btn := Button.new()
 		card_btn.text = "%s\n%s" % [String(m["title"]), String(m["desc"])]
-		card_btn.custom_minimum_size = Vector2(0, 128)
-		_style_button(card_btn, m["bg"], m["border"], Color.WHITE, 20, 20)
+		card_btn.custom_minimum_size = Vector2(0, 114)
+		_style_button(card_btn, m["bg"], m["border"], Color.WHITE, 19, 18)
 		card_btn.pressed.connect(func() -> void:
 			AudioManager.play_click()
 			_selected_mode_id = mid
@@ -635,10 +660,31 @@ func _build_mode_select_page(parent: Control) -> void:
 		box.add_child(card_btn)
 		_mode_cards.append(card_btn)
 
+	box.add_child(_make_label("DIFFICULTY LEVEL", 16, Color(1.0, 0.90, 0.48), HORIZONTAL_ALIGNMENT_CENTER))
+	var md_row := HBoxContainer.new()
+	md_row.add_theme_constant_override("separation", 10)
+	box.add_child(md_row)
+	_mode_diff_btns.clear()
+	var md_labels: Array[String] = ["EASY\nCalm", "MEDIUM\nBalanced", "HARD\n+60% Score"]
+	for di: int in range(3):
+		var mdb := Button.new()
+		mdb.text = md_labels[di]
+		mdb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mdb.custom_minimum_size = Vector2(0, 58)
+		var d_idx: int = di
+		mdb.pressed.connect(func() -> void:
+			AudioManager.play_click()
+			_diff_mode = d_idx
+			_refresh_settings_buttons()
+			difficulty_changed.emit(d_idx)
+		)
+		md_row.add_child(mdb)
+		_mode_diff_btns.append(mdb)
+
 	var play_mode_btn := Button.new()
 	play_mode_btn.text = "▶  START TOUR & PLAY"
-	play_mode_btn.custom_minimum_size = Vector2(0, 74)
-	_style_button(play_mode_btn, Color(0.12, 0.74, 0.26), Color(0.64, 1.0, 0.56), Color.WHITE, 25, 20)
+	play_mode_btn.custom_minimum_size = Vector2(0, 72)
+	_style_button(play_mode_btn, Color(0.12, 0.74, 0.26), Color(0.64, 1.0, 0.56), Color.WHITE, 24, 20)
 	play_mode_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		mode_selected_play.emit(_selected_mode_id)
@@ -739,25 +785,26 @@ func _build_characters_page(parent: Control) -> void:
 	dv.add_theme_constant_override("separation", 12)
 	dock.add_child(dv)
 
-	char_name_label = _make_label("EXPLORER", 32, Color(1.0, 0.86, 0.28), HORIZONTAL_ALIGNMENT_CENTER)
+	char_name_label = _make_label("SOLDIER", 32, Color(1.0, 0.86, 0.28), HORIZONTAL_ALIGNMENT_CENTER)
 	dv.add_child(char_name_label)
-	char_sub_label = _make_label("Temple Adventurer • 3D Rigged Hero", 16, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_CENTER)
+	char_sub_label = _make_label("Main Commando Hero • 3D Rigged Hero", 16, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_CENTER)
 	dv.add_child(char_sub_label)
 
 	var cards_row := HBoxContainer.new()
-	cards_row.add_theme_constant_override("separation", 12)
+	cards_row.add_theme_constant_override("separation", 8)
 	dv.add_child(cards_row)
 
 	for item: Dictionary in [
-		{"id": "explorer", "label": "EXPLORER\nTemple Adventurer"},
-		{"id": "soldier", "label": "SOLDIER\nTactical Commando"}
+		{"id": "soldier", "label": "SOLDIER\nMain Hero"},
+		{"id": "fantasy_warrior", "label": "FANTASY\nMythic Hero"},
+		{"id": "explorer", "label": "EXPLORER\nAdventurer"}
 	]:
 		var cid: String = String(item["id"])
 		var btn := Button.new()
 		btn.text = String(item["label"])
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(0, 86)
-		_style_button(btn, Color(0.10, 0.14, 0.22), Color(0.45, 0.54, 0.68), Color.WHITE, 18, 16)
+		_style_button(btn, Color(0.10, 0.14, 0.22), Color(0.45, 0.54, 0.68), Color.WHITE, 16, 16)
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_click()
 			_selected_char_id = cid
@@ -986,10 +1033,10 @@ func _get_shop_items_for_tab(tab_idx: int) -> Array[Dictionary]:
 	match tab_idx:
 		0:
 			return [
+				{"id": "char_soldier", "tag": "MAIN", "name": "Tactical Soldier", "desc": "Primary Commando Hero", "cost": 0, "curr": "coins"},
+				{"id": "char_fantasy_warrior", "tag": "NEW", "name": "Fantasy Hero", "desc": "Mythic 3D Warrior", "cost": 0, "curr": "coins"},
 				{"id": "char_explorer", "tag": "HERO", "name": "Explorer Hero", "desc": "Classic Temple Adventurer", "cost": 0, "curr": "coins"},
-				{"id": "char_soldier", "tag": "HERO", "name": "Tactical Soldier", "desc": "Armored Jungle Commando", "cost": 0, "curr": "coins"},
-				{"id": "char_gold_hero", "tag": "VIP", "name": "Royal Champion", "desc": "Golden Crown Title Badge", "cost": 35, "curr": "diamonds"},
-				{"id": "char_trailblazer", "tag": "PRO", "name": "Temple Legend", "desc": "Elite Runner Prestige", "cost": 1200, "curr": "coins"}
+				{"id": "char_gold_hero", "tag": "VIP", "name": "Royal Champion", "desc": "Golden Crown Title Badge", "cost": 35, "curr": "diamonds"}
 			]
 		1:
 			return [
@@ -1305,7 +1352,7 @@ func _build_settings_page(parent: Control) -> void:
 	var d_row := HBoxContainer.new()
 	d_row.add_theme_constant_override("separation", 8)
 	v.add_child(d_row)
-	var d_names: Array[String] = ["RELAXED", "NORMAL", "PRO"]
+	var d_names: Array[String] = ["EASY", "MEDIUM", "HARD"]
 	for di: int in range(3):
 		var db := Button.new()
 		db.text = d_names[di]
@@ -1364,7 +1411,7 @@ func _build_settings_page(parent: Control) -> void:
 	var tips := PanelContainer.new()
 	tips.add_theme_stylebox_override("panel", _make_style(Color(0.09, 0.13, 0.22), Color(0.28, 0.86, 1.0, 0.55), 16, 1, 12, false))
 	tips.add_child(_make_label(
-		"CONTROLS & 4 POWERUPS:\n• Swipe Up: Jump Small Trees, Blazing Chairs & Red Torii Gates\n• Swipe Down: Slide Under Tree Arches\n• Swipe Left/Right: Dodge Giant Goblins, Ancient Trees & Crystals\n• Powerups: SHIELD • MAGNET • TURBO BOOST • 2X SCORE!",
+		"GLOWING POWER STICKERS & CONTROLS:\n• Red-Orange RUNNING: Turbo Speed Boost + Invincible Rush\n• Royal Gold 2X: Double Coins & Score Multiplier\n• Electric Cyan SHIELD: Smash Obstacles • Purple MAGNET: Pull Coins\n• Sapphire Blue HEART (Every 4-5m): +1 Free Revival!",
 		14, Color(0.90, 0.95, 1.0)
 	))
 	v.add_child(tips)
@@ -1461,39 +1508,59 @@ func _build_playing_hud(parent: Control) -> void:
 	)
 	top_bar.add_child(p_btn)
 
-	# Compact Active Powerup Strip (only appears when a powerup is active!)
+	# Compact Active Powerup Strip (exact color-matched to 3D glowing stickers & player auras!)
 	var pwr_grid := HBoxContainer.new()
 	pwr_grid.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	pwr_grid.offset_left = 14
 	pwr_grid.offset_top = 92
 	pwr_grid.offset_right = -14
-	pwr_grid.offset_bottom = 134
+	pwr_grid.offset_bottom = 136
 	pwr_grid.add_theme_constant_override("separation", 6)
 	page_playing.add_child(pwr_grid)
 
-	var sh_p: Dictionary = _make_pill("♦ 8.0s", Color(0.38, 0.96, 1.0), 14, 96.0, Color(0.04, 0.18, 0.28, 0.84), Color(0.32, 0.94, 1.0))
+	var sh_p: Dictionary = _make_pill("♦ 8.0s", Color(0.18, 0.96, 1.0), 14, 88.0, Color(0.03, 0.16, 0.26, 0.86), Color(0.16, 0.95, 1.0))
 	play_shield_pill = sh_p["panel"]
 	play_shield_label = sh_p["label"]
 	play_shield_pill.visible = false
 	pwr_grid.add_child(play_shield_pill)
 
-	var mg_p: Dictionary = _make_pill("★ 9.0s", Color(1.0, 0.86, 0.30), 14, 96.0, Color(0.24, 0.06, 0.22, 0.84), Color(1.0, 0.36, 0.80))
-	play_magnet_pill = mg_p["panel"]
-	play_magnet_label = mg_p["label"]
-	play_magnet_pill.visible = false
-	pwr_grid.add_child(play_magnet_pill)
-
-	var bs_p: Dictionary = _make_pill("⚡ 5.5s", Color(1.0, 0.92, 0.38), 14, 96.0, Color(0.30, 0.12, 0.03, 0.84), Color(1.0, 0.56, 0.12))
+	var bs_p: Dictionary = _make_pill("⚡ 5.8s", Color(1.0, 0.42, 0.24), 14, 88.0, Color(0.28, 0.06, 0.04, 0.86), Color(1.0, 0.24, 0.12))
 	play_boost_pill = bs_p["panel"]
 	play_boost_label = bs_p["label"]
 	play_boost_pill.visible = false
 	pwr_grid.add_child(play_boost_pill)
 
-	var mx_p: Dictionary = _make_pill("2X 10s", Color(0.42, 1.0, 0.58), 14, 96.0, Color(0.05, 0.24, 0.12, 0.84), Color(0.28, 0.98, 0.50))
+	var mx_p: Dictionary = _make_pill("2X 11s", Color(1.0, 0.88, 0.22), 14, 88.0, Color(0.26, 0.18, 0.02, 0.86), Color(1.0, 0.84, 0.14))
 	play_mult_pill = mx_p["panel"]
 	play_mult_label = mx_p["label"]
 	play_mult_pill.visible = false
 	pwr_grid.add_child(play_mult_pill)
+
+	var mg_p: Dictionary = _make_pill("★ 10s", Color(0.94, 0.42, 1.0), 14, 88.0, Color(0.22, 0.05, 0.28, 0.86), Color(0.88, 0.24, 1.0))
+	play_magnet_pill = mg_p["panel"]
+	play_magnet_label = mg_p["label"]
+	play_magnet_pill.visible = false
+	pwr_grid.add_child(play_magnet_pill)
+
+	var rv_p: Dictionary = _make_pill("♥ x1", Color(0.46, 0.82, 1.0), 15, 76.0, Color(0.04, 0.14, 0.34, 0.90), Color(0.26, 0.64, 1.0))
+	play_revive_pill = rv_p["panel"]
+	play_revive_label = rv_p["label"]
+	play_revive_pill.visible = false
+	pwr_grid.add_child(play_revive_pill)
+
+	# Upper-Center Hazard Warning & First-Time New-User Tutorial Guidance Banner (Non-blocking!)
+	hazard_panel = PanelContainer.new()
+	hazard_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hazard_panel.offset_left = 26
+	hazard_panel.offset_right = -26
+	hazard_panel.offset_top = 148
+	hazard_panel.offset_bottom = 216
+	hazard_panel.visible = false
+	hazard_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hazard_panel.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.08, 0.16, 0.92), Color(1.0, 0.42, 0.16), 20, 3, 10, true))
+	hazard_label = _make_label("", 19, Color(1.0, 0.96, 0.82), HORIZONTAL_ALIGNMENT_CENTER, true)
+	hazard_panel.add_child(hazard_label)
+	page_playing.add_child(hazard_panel)
 
 # ---------------------------------------------------------------------------
 # 12. PAUSE MENU OVERLAY
@@ -1580,8 +1647,10 @@ func _build_revive_page(parent: Control) -> void:
 	card.add_child(v)
 
 	v.add_child(_make_label("CONTINUE?", 38, Color(1.0, 0.86, 0.26), HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(_make_label("♥  +1 EXTRA LIFE  •  SHIELD  ♦", 26, Color(1.0, 0.46, 0.36), HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(_make_label("Revive instantly with a Protective Shield!", 17, Color(0.88, 0.94, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	revive_sub_label = _make_label("♥  +1 EXTRA LIFE  •  SHIELD  ♦", 24, Color(0.36, 0.82, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+	v.add_child(revive_sub_label)
+	revive_desc_label = _make_label("Revive instantly with a Protective Shield!", 17, Color(0.88, 0.94, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+	v.add_child(revive_desc_label)
 
 	var rev_btn := Button.new()
 	rev_btn.text = "▶  REVIVE NOW"
@@ -1702,6 +1771,25 @@ func set_world_ready(ready: bool, pct: int, status_text: String) -> void:
 	if is_instance_valid(home_play_btn):
 		home_play_btn.disabled = not ready
 		home_play_btn.text = "▶  PLAY" if ready else ("LOADING %d%%" % _load_pct)
+	if is_instance_valid(welcome_load_bar):
+		welcome_load_bar.value = float(maxi(_load_pct, 8))
+	if is_instance_valid(welcome_status_label):
+		welcome_status_label.text = "★ ALL 3D HEROES, BRIDGES & MUSIC READY • 60 FPS ★" if ready else status_text
+	if is_instance_valid(welcome_start_btn):
+		if ready:
+			welcome_start_btn.text = "▶  PLAY NOW — GET STARTED!"
+			_style_button(welcome_start_btn, Color(0.12, 0.74, 0.26), Color(0.66, 1.0, 0.58), Color.WHITE, 26, 20)
+		else:
+			welcome_start_btn.text = "⏳  LOADING GAME... %d%%" % _load_pct
+			_style_button(welcome_start_btn, Color(0.14, 0.44, 0.86), Color(0.54, 0.88, 1.0), Color.WHITE, 24, 20)
+
+func show_hazard_banner(msg: String, accent_col: Color, duration: float = 2.4) -> void:
+	if is_instance_valid(hazard_panel) and is_instance_valid(hazard_label):
+		hazard_label.text = msg
+		hazard_panel.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.94), accent_col, 20, 3, 10, true))
+		hazard_label.add_theme_color_override("font_color", accent_col.lightened(0.45))
+		hazard_panel.visible = true
+		_hazard_timer = duration
 
 func show_welcome() -> void:
 	_hide_all_pages()
@@ -1717,7 +1805,7 @@ func update_loading_progress(pct: int, status_text: String) -> void:
 	if is_instance_valid(load_bar):
 		load_bar.value = float(c)
 	if is_instance_valid(load_pct_label):
-		load_pct_label.text = "%d%%" % c
+		load_pct_label.text = ("✓ READY 100%" if c >= 100 else ("⏳ LOADING... %d%%" % c))
 	if is_instance_valid(load_status_label):
 		load_status_label.text = status_text
 
@@ -1729,22 +1817,28 @@ func show_home(coins: int, diamonds: int, best: int, status_text: String) -> voi
 	home_best_label.text = "★ BEST %d" % best
 	home_status_label.text = status_text
 
-func show_mode_select(active_mode: int, coins: int, diamonds: int) -> void:
+func show_mode_select(active_mode: int, coins: int, diamonds: int, active_diff: int = -1) -> void:
 	_hide_all_pages()
 	_selected_mode_id = active_mode
+	if active_diff >= 0:
+		_diff_mode = clampi(active_diff, 0, 2)
 	mode_coins_label.text = "★ %d" % coins
 	mode_diamonds_label.text = "♦ %d" % diamonds
 	_refresh_mode_cards()
+	_refresh_settings_buttons()
 	page_mode_select.visible = true
+
+func _is_valid_char(cid: String) -> bool:
+	return cid == "soldier" or cid == "fantasy_warrior" or cid == "explorer"
 
 func configure_catalog(catalog: Array[Dictionary], active_id: String) -> void:
 	_char_catalog = catalog
-	_selected_char_id = active_id if (active_id == "explorer" or active_id == "soldier") else "explorer"
+	_selected_char_id = active_id if _is_valid_char(active_id) else "soldier"
 	_refresh_character_buttons()
 
 func show_characters(active_id: String, coins: int, diamonds: int) -> void:
 	_hide_all_pages()
-	_selected_char_id = active_id if (active_id == "explorer" or active_id == "soldier") else "explorer"
+	_selected_char_id = active_id if _is_valid_char(active_id) else "soldier"
 	char_coins_label.text = "★ %d" % coins
 	char_diamonds_label.text = "♦ %d" % diamonds
 	_refresh_character_buttons()
@@ -1870,12 +1964,25 @@ func show_pause() -> void:
 func hide_pause() -> void:
 	page_pause.visible = false
 
-func show_revive() -> void:
+func show_revive(heart_count: int = 0) -> void:
 	_hide_all_pages()
+	if is_instance_valid(hazard_panel):
+		hazard_panel.visible = false
+	if is_instance_valid(revive_sub_label):
+		if heart_count > 0:
+			revive_sub_label.text = "♥  DIAMOND HEART READY (x%d)  ♥" % heart_count
+			revive_sub_label.add_theme_color_override("font_color", Color(0.36, 0.84, 1.0))
+		else:
+			revive_sub_label.text = "♥  +1 EXTRA LIFE  •  SHIELD  ♦"
+			revive_sub_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.34))
+	if is_instance_valid(revive_desc_label):
+		revive_desc_label.text = "Use your collected Sapphire Diamond Heart for a Free Revive + Shield!" if heart_count > 0 else "Revive instantly with a Protective Shield!"
 	page_revive.visible = true
 
 func show_game_over(score: int, best: int, is_new_best: bool, dist: int, run_coins: int, total_coins: int) -> void:
 	_hide_all_pages()
+	if is_instance_valid(hazard_panel):
+		hazard_panel.visible = false
 	page_gameover.visible = true
 	if is_new_best:
 		gameover_heading.text = "★ NEW RECORD! ★"
@@ -1904,9 +2011,9 @@ func _refresh_character_buttons() -> void:
 			var btn: Button = _char_buttons[cid]
 			btn.text = "%s\n%s" % [cname.to_upper(), ("★ SELECTED" if is_sel else ("READY" if avail else "CLASSIC"))]
 			if is_sel:
-				_style_button(btn, Color(0.30, 0.21, 0.05), Color(1.0, 0.86, 0.22), Color(1.0, 0.96, 0.60), 18, 16)
+				_style_button(btn, Color(0.30, 0.21, 0.05), Color(1.0, 0.86, 0.22), Color(1.0, 0.96, 0.60), 16, 16)
 			else:
-				_style_button(btn, Color(0.09, 0.13, 0.22), Color(0.38, 0.48, 0.62), Color(0.88, 0.92, 0.98), 17, 16)
+				_style_button(btn, Color(0.09, 0.13, 0.22), Color(0.38, 0.48, 0.62), Color(0.88, 0.92, 0.98), 15, 16)
 		if is_sel:
 			char_name_label.text = cname.to_upper()
 			char_sub_label.text = "%s • %s" % [ctitle, ("3D Rigged Model" if avail else "Classic Runner")]
@@ -1917,11 +2024,18 @@ func _refresh_settings_buttons() -> void:
 			_style_button(_quality_btns[i], Color(0.12, 0.54, 0.30), Color(0.40, 0.98, 0.62), Color.WHITE, 16, 14)
 		else:
 			_style_button(_quality_btns[i], Color(0.10, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.88, 0.94), 15, 14)
+	var diff_active_bg: Array[Color] = [Color(0.10, 0.46, 0.22), Color(0.48, 0.30, 0.06), Color(0.56, 0.12, 0.12)]
+	var diff_active_bd: Array[Color] = [Color(0.36, 0.98, 0.52), Color(1.0, 0.84, 0.22), Color(1.0, 0.38, 0.28)]
 	for i: int in range(_diff_btns.size()):
 		if i == _diff_mode:
-			_style_button(_diff_btns[i], Color(0.48, 0.28, 0.06), Color(1.0, 0.84, 0.22), Color.WHITE, 16, 14)
+			_style_button(_diff_btns[i], diff_active_bg[i], diff_active_bd[i], Color.WHITE, 16, 14)
 		else:
 			_style_button(_diff_btns[i], Color(0.10, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.88, 0.94), 15, 14)
+	for i: int in range(_mode_diff_btns.size()):
+		if i == _diff_mode:
+			_style_button(_mode_diff_btns[i], diff_active_bg[i], diff_active_bd[i], Color.WHITE, 15, 14)
+		else:
+			_style_button(_mode_diff_btns[i], Color(0.10, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.88, 0.94), 14, 14)
 
 	_sound_btn.text = "SFX: " + ("ON" if _sound_on else "OFF")
 	_style_button(_sound_btn, Color(0.12, 0.54, 0.30) if _sound_on else Color(0.12, 0.15, 0.22), Color(0.40, 0.98, 0.62) if _sound_on else Color(0.42, 0.46, 0.54), Color.WHITE, 17, 14)
@@ -1934,7 +2048,7 @@ func _refresh_settings_buttons() -> void:
 	if is_instance_valid(play_fps_label) and play_fps_label.get_parent() is Control:
 		(play_fps_label.get_parent() as Control).visible = _show_fps
 
-func update_score(score: int, dist: int, coins: int, shield_left: float = 0.0, magnet_left: float = 0.0, boost_left: float = 0.0, mult_left: float = 0.0) -> void:
+func update_score(score: int, dist: int, coins: int, shield_left: float = 0.0, magnet_left: float = 0.0, boost_left: float = 0.0, mult_left: float = 0.0, revives_left: int = 0) -> void:
 	if score != _last_score or dist != _last_dist:
 		_last_score = score
 		_last_dist = dist
@@ -1958,6 +2072,10 @@ func update_score(score: int, dist: int, coins: int, shield_left: float = 0.0, m
 		play_mult_pill.visible = (mult_left > 0.0)
 		if mult_left > 0.0:
 			play_mult_label.text = "2X %.1fs" % mult_left
+	if is_instance_valid(play_revive_pill):
+		play_revive_pill.visible = (revives_left > 0)
+		if revives_left > 0:
+			play_revive_label.text = "♥ x%d" % revives_left
 
 func update_telemetry(fps: float, _frame_ms: float, _draw_calls: int, _ram_mb: float) -> void:
 	var fps_int: int = int(round(fps))

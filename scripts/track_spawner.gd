@@ -6,11 +6,17 @@ signal shield_collected
 signal magnet_collected
 signal boost_collected
 signal multiplier_collected
+signal revive_collected
+signal hazard_warning(code: String, text: String, col: Color)
 signal environment_progress(loaded: int, total: int, label: String)
 
 const SEGMENT_LENGTH: float = 24.0
 const SEGMENT_COUNT: int = 5
 const LANE_WIDTH: float = 2.7
+
+const SEG_MODE_NORMAL: int = 0
+const SEG_MODE_GAP: int = 1
+const SEG_MODE_NARROW: int = 2
 
 const GATE_COUNT: int = 2
 const GATE_SPACING: float = 96.0
@@ -27,6 +33,7 @@ const SHIELD_POOL_SIZE: int = 1
 const MAGNET_POOL_SIZE: int = 1
 const BOOST_POOL_SIZE: int = 1
 const MULT_POOL_SIZE: int = 1
+const REVIVE_POOL_SIZE: int = 1
 const COIN_POOL_SIZE: int = 24
 
 const SEARCH_FOLDERS: Array[String] = [
@@ -37,6 +44,7 @@ const SEARCH_FOLDERS: Array[String] = [
 ]
 
 var segments: Array[Node3D] = []
+var _seg_data: Array[Dictionary] = []
 var segment_scenery_holders: Array[Node3D] = []
 var scenery_meshes: Array[MeshInstance3D] = []
 var mandir_meshes: Array[MeshInstance3D] = []
@@ -54,11 +62,12 @@ var _torii_pool: Array[Dictionary] = []         # Japanese Torii Gate (Swipe OR 
 var _fire_pool: Array[Dictionary] = []          # Burning Chair (Jump OR Swipe — Clean Flames!)
 var _crystal_pool: Array[Dictionary] = []       # Rigged Pink Crystal (Swipe Dodge!)
 var _ancient_obs_pool: Array[Dictionary] = []   # Ancient Tree (STRAIGHT UPRIGHT Tall Tree — Swipe Dodge!)
-var _goblin_pool: Array[Dictionary] = []        # BIG 2.35m Rigged Charging Goblin (Swipe Dodge!)
-var _shield_pool: Array[Dictionary] = []        # Shield Powerup (caps_shild.glb)
-var _magnet_pool: Array[Dictionary] = []        # Coin Magnet Powerup (magnet.glb)
-var _boost_pool: Array[Dictionary] = []         # Turbo Speed Boost Powerup
-var _mult_pool: Array[Dictionary] = []          # 2X Score & Coin Multiplier Powerup
+var _goblin_pool: Array[Dictionary] = []        # BIG 2.60m Rigged Charging Goblin (Swipe Dodge!)
+var _shield_pool: Array[Dictionary] = []        # Glowing Shield Sticker (Electric Cyan)
+var _magnet_pool: Array[Dictionary] = []        # Coin Magnet 3D Model (Neon Purple-Magenta)
+var _boost_pool: Array[Dictionary] = []         # Glowing Running Speed Sticker (Fiery Red-Orange)
+var _mult_pool: Array[Dictionary] = []          # Glowing 2X Coins Sticker (Royal Gold)
+var _revive_pool: Array[Dictionary] = []        # Rare Glowing Diamond Revival Heart (Sapphire Blue)
 
 # ALL 32 Spinning 3D Gold Coins rendered in ONE SINGLE GPU DRAW CALL via MultiMeshInstance3D!
 var _coin_mmi: MultiMeshInstance3D
@@ -71,10 +80,13 @@ var _hidden_xf := Transform3D(Basis.from_scale(Vector3(0.0001, 0.0001, 0.0001)),
 var _ancient_tree_meshes: Array[Dictionary] = []
 
 var quality_mode: int = 1
+var difficulty_mode: int = 1 # 0 = Easy, 1 = Medium, 2 = Hard
 var _scenery_vis_range: float = 72.0
 var is_world_loaded: bool = false
 var _animations_active: bool = false
 var _anim_frame: int = 0
+var _revive_spawn_queued: bool = false
+var _last_seg_special: bool = false
 
 var _load_step: int = 0
 var _load_timer: float = 0.0
@@ -99,11 +111,20 @@ var mat_shield_glow: StandardMaterial3D
 var mat_magnet_glow: StandardMaterial3D
 var mat_boost_glow: StandardMaterial3D
 var mat_mult_glow: StandardMaterial3D
+var mat_revive_glow: StandardMaterial3D
+var mat_gap_warn: StandardMaterial3D
+var mat_narrow_rail: StandardMaterial3D
 var mat_goblin_skin: StandardMaterial3D
 var mat_goblin_ring: StandardMaterial3D
 
 # Shared reusable meshes & batched segment ArrayMeshes
 var mesh_road: BoxMesh
+var mesh_road_gap_half: BoxMesh
+var mesh_gap_warn_strip: BoxMesh
+var mesh_gap_post: BoxMesh
+var mesh_road_narrow: BoxMesh
+var mesh_narrow_rail: BoxMesh
+var mesh_sticker_quad: QuadMesh
 var mesh_curb_base: BoxMesh
 var mesh_curb_cap: BoxMesh
 var mesh_jungle_bank: BoxMesh
@@ -154,6 +175,12 @@ func _ready() -> void:
 	_build_initial_obstacle_pools()
 	_build_coin_multimesh_pool()
 	set_quality_mode(1)
+
+func set_difficulty_mode(mode: int) -> void:
+	difficulty_mode = clampi(mode, 0, 2)
+
+func queue_revive_spawn() -> void:
+	_revive_spawn_queued = true
 
 func set_quality_mode(mode: int) -> void:
 	quality_mode = clampi(mode, 0, 2)
@@ -397,20 +424,32 @@ func _create_materials() -> void:
 	mat_torii_seal.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_shield_glow = StandardMaterial3D.new()
-	mat_shield_glow.albedo_color = Color(0.20, 0.94, 1.0)
+	mat_shield_glow.albedo_color = Color(0.16, 0.95, 1.0) # Electric Cyan
 	mat_shield_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_magnet_glow = StandardMaterial3D.new()
-	mat_magnet_glow.albedo_color = Color(1.0, 0.30, 0.80)
+	mat_magnet_glow.albedo_color = Color(0.88, 0.24, 1.0) # Neon Purple-Magenta
 	mat_magnet_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_boost_glow = StandardMaterial3D.new()
-	mat_boost_glow.albedo_color = Color(1.0, 0.62, 0.08)
+	mat_boost_glow.albedo_color = Color(1.0, 0.24, 0.12) # Fiery Red-Orange
 	mat_boost_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_mult_glow = StandardMaterial3D.new()
-	mat_mult_glow.albedo_color = Color(0.22, 1.0, 0.52)
+	mat_mult_glow.albedo_color = Color(1.0, 0.84, 0.14) # Royal Gold
 	mat_mult_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	mat_revive_glow = StandardMaterial3D.new()
+	mat_revive_glow.albedo_color = Color(0.26, 0.64, 1.0) # Sapphire Blue
+	mat_revive_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	mat_gap_warn = StandardMaterial3D.new()
+	mat_gap_warn.albedo_color = Color(1.0, 0.24, 0.10)
+	mat_gap_warn.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	mat_narrow_rail = StandardMaterial3D.new()
+	mat_narrow_rail.albedo_color = Color(1.0, 0.82, 0.16)
+	mat_narrow_rail.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_goblin_skin = StandardMaterial3D.new()
 	mat_goblin_skin.albedo_color = Color(0.28, 0.64, 0.22)
@@ -435,6 +474,24 @@ func _create_materials() -> void:
 func _create_shared_meshes() -> void:
 	mesh_road = BoxMesh.new()
 	mesh_road.size = Vector3(9.6, 0.8, SEGMENT_LENGTH)
+
+	mesh_road_gap_half = BoxMesh.new()
+	mesh_road_gap_half.size = Vector3(9.6, 0.8, 9.4)
+
+	mesh_gap_warn_strip = BoxMesh.new()
+	mesh_gap_warn_strip.size = Vector3(9.1, 0.06, 0.56)
+
+	mesh_gap_post = BoxMesh.new()
+	mesh_gap_post.size = Vector3(0.36, 0.96, 0.36)
+
+	mesh_road_narrow = BoxMesh.new()
+	mesh_road_narrow.size = Vector3(2.85, 0.8, SEGMENT_LENGTH)
+
+	mesh_narrow_rail = BoxMesh.new()
+	mesh_narrow_rail.size = Vector3(0.16, 0.24, SEGMENT_LENGTH)
+
+	mesh_sticker_quad = QuadMesh.new()
+	mesh_sticker_quad.size = Vector2(1.75, 1.75)
 
 	mesh_curb_base = BoxMesh.new()
 	mesh_curb_base.size = Vector3(1.15, 1.35, SEGMENT_LENGTH)
@@ -605,10 +662,36 @@ func _build_track_pool() -> void:
 
 func _create_temple_segment(seg_index: int) -> Node3D:
 	var root := Node3D.new()
-	root.add_child(_make_mesh(mesh_road, mat_stone_floor, Vector3(0.0, -0.4, 0.0)))
+
+	# 1. Standard 3-Lane Stone Road + Gold Lane Lines
+	var road_full: MeshInstance3D = _make_mesh(mesh_road, mat_stone_floor, Vector3(0.0, -0.4, 0.0))
+	root.add_child(road_full)
+	var gold_inlays: MeshInstance3D = _make_mesh(_seg_gold_inlays, mat_gold_inlay, Vector3.ZERO)
+	root.add_child(gold_inlays)
+
+	# 2. Broken Bridge Gap Variant (Zero-GC pre-built split deck + glowing warning edges!)
+	var gap_group := Node3D.new()
+	gap_group.visible = false
+	gap_group.add_child(_make_mesh(mesh_road_gap_half, mat_stone_floor, Vector3(0.0, -0.4, 7.3)))
+	gap_group.add_child(_make_mesh(mesh_road_gap_half, mat_stone_floor, Vector3(0.0, -0.4, -7.3)))
+	gap_group.add_child(_make_mesh(mesh_gap_warn_strip, mat_gap_warn, Vector3(0.0, 0.03, 2.90)))
+	gap_group.add_child(_make_mesh(mesh_gap_warn_strip, mat_narrow_rail, Vector3(0.0, 0.03, 4.45)))
+	gap_group.add_child(_make_mesh(mesh_gap_warn_strip, mat_gap_warn, Vector3(0.0, 0.03, -2.90)))
+	for side_p: float in [-4.45, 4.45]:
+		gap_group.add_child(_make_mesh(mesh_gap_post, mat_gap_warn, Vector3(side_p, 0.48, 2.90)))
+		gap_group.add_child(_make_mesh(mesh_gap_post, mat_narrow_rail, Vector3(side_p, 0.48, -2.90)))
+	root.add_child(gap_group)
+
+	# 3. Single-Lane Narrow Bridge Variant (Zero-GC 1-lane stone walkway + glowing gold rails!)
+	var narrow_group := Node3D.new()
+	narrow_group.visible = false
+	narrow_group.add_child(_make_mesh(mesh_road_narrow, mat_stone_floor, Vector3(0.0, -0.4, 0.0)))
+	narrow_group.add_child(_make_mesh(mesh_narrow_rail, mat_narrow_rail, Vector3(-1.38, 0.12, 0.0)))
+	narrow_group.add_child(_make_mesh(mesh_narrow_rail, mat_narrow_rail, Vector3(1.38, 0.12, 0.0)))
+	root.add_child(narrow_group)
+
 	root.add_child(_make_mesh(_seg_moss_both, mat_moss_stone, Vector3.ZERO))
 	root.add_child(_make_mesh(_seg_banks_both, mat_jungle_bank, Vector3.ZERO))
-	root.add_child(_make_mesh(_seg_gold_inlays, mat_gold_inlay, Vector3.ZERO))
 
 	if seg_index % 2 == 0:
 		root.add_child(_make_mesh(_seg_carved_even, mat_carved_trim, Vector3.ZERO))
@@ -620,7 +703,32 @@ func _create_temple_segment(seg_index: int) -> Node3D:
 	var holder := Node3D.new()
 	root.add_child(holder)
 	segment_scenery_holders.append(holder)
+	_seg_data.append({
+		"root": root,
+		"road_full": road_full,
+		"gold_inlays": gold_inlays,
+		"gap_group": gap_group,
+		"narrow_group": narrow_group,
+		"mode": SEG_MODE_NORMAL,
+		"safe_lane": 0,
+		"warned": false
+	})
 	return root
+
+func _configure_segment_layout(seg_idx: int, mode: int, safe_lane: int = 0) -> void:
+	if seg_idx < 0 or seg_idx >= _seg_data.size():
+		return
+	var sd: Dictionary = _seg_data[seg_idx]
+	sd["mode"] = mode
+	sd["safe_lane"] = clampi(safe_lane, -1, 1)
+	sd["warned"] = false
+	(sd["road_full"] as Node3D).visible = (mode == SEG_MODE_NORMAL)
+	(sd["gold_inlays"] as Node3D).visible = (mode == SEG_MODE_NORMAL)
+	(sd["gap_group"] as Node3D).visible = (mode == SEG_MODE_GAP)
+	var ng: Node3D = sd["narrow_group"]
+	ng.visible = (mode == SEG_MODE_NARROW)
+	if mode == SEG_MODE_NARROW:
+		ng.position.x = float(sd["safe_lane"]) * LANE_WIDTH
 
 func _build_initial_obstacle_pools() -> void:
 	for i: int in range(HURDLE_POOL_SIZE):
@@ -634,7 +742,7 @@ func _build_initial_obstacle_pools() -> void:
 		visual.add_child(_make_mesh(mesh_hurdle_cap, mat_dark_stone, Vector3(1.00, 0.44, 0.0)))
 		n.add_child(visual)
 		add_child(n)
-		_hurdle_pool.append({"node": n, "visual": visual, "active": false})
+		_hurdle_pool.append({"node": n, "visual": visual, "active": false, "warned": false})
 
 	for i: int in range(ARCH_POOL_SIZE):
 		var n := Node3D.new()
@@ -647,7 +755,7 @@ func _build_initial_obstacle_pools() -> void:
 		visual.add_child(_make_mesh(mesh_arch_post, mat_carved_trim, Vector3(1.10, 1.30, 0.0)))
 		n.add_child(visual)
 		add_child(n)
-		_arch_pool.append({"node": n, "visual": visual, "active": false})
+		_arch_pool.append({"node": n, "visual": visual, "active": false, "warned": false})
 
 	for i: int in range(TORII_POOL_SIZE):
 		var n := Node3D.new()
@@ -659,7 +767,7 @@ func _build_initial_obstacle_pools() -> void:
 		visual.add_child(_make_mesh(mesh_monolith_cap, mat_carved_trim, Vector3(0.0, 2.20, 0.0)))
 		n.add_child(visual)
 		add_child(n)
-		_torii_pool.append({"node": n, "visual": visual, "active": false})
+		_torii_pool.append({"node": n, "visual": visual, "active": false, "warned": false})
 
 func _build_coin_multimesh_pool() -> void:
 	_coin_active.resize(COIN_POOL_SIZE)
@@ -1002,7 +1110,8 @@ func _setup_fire_animation_pool() -> void:
 			"bones": bone_data,
 			"has_baked_anim": has_baked_anim,
 			"phase": float(i) * 1.9,
-			"active": false
+			"active": false,
+			"warned": false
 		})
 
 func _build_fallback_fire(pivot: Node3D) -> void:
@@ -1175,7 +1284,8 @@ func _setup_goblin_obstacle_pool() -> void:
 			"inv_rest": inv_rest,
 			"has_baked_anim": has_baked_anim,
 			"phase": float(i) * 1.6,
-			"active": false
+			"active": false,
+			"warned": false
 		})
 
 func _build_fallback_goblin(pivot: Node3D) -> void:
@@ -1227,36 +1337,50 @@ func _animate_active_goblins(t: float) -> void:
 					skel.set_bone_pose_rotation(bi, (rq * Quaternion(ax, ang)).normalized())
 
 # ---------------------------------------------------------------------------
-# 7. FOUR CLEAN FLOATING POWERUP POOLS (Crisp 1.40m Relics, No Cluttered Floor Discs!)
+# 7. FIVE COLOR-CODED GLOWING POWERUP POOLS (4 Custom Stickers + 3D Magnet!)
 # ---------------------------------------------------------------------------
+func _make_sticker_pickup_pivot(tex_path: String, glow_mat: StandardMaterial3D, quad_scale: float = 1.0) -> Dictionary:
+	var pivot := Node3D.new()
+	pivot.position = Vector3(0.0, 1.45, 0.0)
+
+	var tex: Texture2D = _load_tex_safe(tex_path)
+	if tex != null:
+		var smat := StandardMaterial3D.new()
+		smat.albedo_texture = tex
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		var quad_mi := _make_mesh(mesh_sticker_quad, smat, Vector3.ZERO)
+		quad_mi.scale = Vector3(quad_scale, quad_scale, 1.0)
+		quad_mi.visibility_range_end = 82.0
+		pivot.add_child(quad_mi)
+	else:
+		var disc := CylinderMesh.new()
+		disc.top_radius = 0.65
+		disc.bottom_radius = 0.65
+		disc.height = 0.16
+		pivot.add_child(_make_mesh(disc, glow_mat, Vector3.ZERO, Vector3(90.0, 0.0, 0.0)))
+
+	# Distinct colored outer glowing halo ring around every sticker!
+	var aura_ring := _make_mesh(mesh_powerup_ring, glow_mat, Vector3.ZERO)
+	aura_ring.scale = Vector3(1.18, 1.18, 1.18)
+	aura_ring.visibility_range_end = 82.0
+	pivot.add_child(aura_ring)
+	return {"pivot": pivot, "ring": aura_ring}
+
 func _setup_powerup_pools() -> void:
-	# 1. SHIELD (caps_shild.glb)
-	var shield_path: String = _find_asset_path(
-		["res://caps_shild.glb", "res://processed/models/caps_shild.glb"],
-		["caps_shild", "shild", "shield"]
-	)
-	var shield_meshes: Array[Dictionary] = _extract_normalized_meshes(shield_path, 1.40, true, false)
+	# 1. SHIELD STICKER (Electric Cyan Glow — Old caps_shild.glb removed!)
 	for i: int in range(SHIELD_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
-		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 1.35, 0.0)
-		if not shield_meshes.is_empty():
-			_attach_mesh_entries(pivot, shield_meshes, 78.0)
-		else:
-			var disc := CylinderMesh.new()
-			disc.top_radius = 0.62
-			disc.bottom_radius = 0.62
-			disc.height = 0.18
-			pivot.add_child(_make_mesh(disc, mat_shield_glow, Vector3.ZERO, Vector3(90.0, 0.0, 0.0)))
-		var aura_ring := _make_mesh(mesh_powerup_ring, mat_shield_glow, Vector3.ZERO)
-		pivot.add_child(aura_ring)
-		root.add_child(pivot)
+		var built: Dictionary = _make_sticker_pickup_pivot("res://assets/textures/sticker_shield.png", mat_shield_glow, 1.02)
+		root.add_child(built["pivot"])
 		add_child(root)
-		_shield_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 2.0, "active": false})
+		_shield_pool.append({"node": root, "pivot": built["pivot"], "ring": built["ring"], "phase": float(i) * 2.0, "is_sticker": true, "active": false})
 
-	# 2. MAGNET (magnet.glb)
+	# 2. COIN MAGNET (magnet.glb — Neon Purple-Magenta Glow)
 	var magnet_path: String = _find_asset_path(
 		["res://magnet.glb", "res://processed/models/magnet.glb"],
 		["magnet"]
@@ -1267,7 +1391,7 @@ func _setup_powerup_pools() -> void:
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
 		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 1.35, 0.0)
+		pivot.position = Vector3(0.0, 1.42, 0.0)
 		if not magnet_meshes.is_empty():
 			_attach_mesh_entries(pivot, magnet_meshes, 78.0)
 		else:
@@ -1278,58 +1402,57 @@ func _setup_powerup_pools() -> void:
 		pivot.add_child(aura_ring)
 		root.add_child(pivot)
 		add_child(root)
-		_magnet_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 2.3, "active": false})
+		_magnet_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 2.3, "is_sticker": false, "active": false})
 
-	# 3. TURBO SPEED BOOST
-	var boost_prism := CylinderMesh.new()
-	boost_prism.top_radius = 0.08
-	boost_prism.bottom_radius = 0.54
-	boost_prism.height = 1.25
-	boost_prism.radial_segments = 6
+	# 3. TURBO SPEED BOOST STICKER ("RUNNING NEVER STOP" — Fiery Red-Orange Glow)
 	for i: int in range(BOOST_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
-		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 1.35, 0.0)
-		pivot.add_child(_make_mesh(boost_prism, mat_ember, Vector3(0.0, 0.14, 0.0)))
-		pivot.add_child(_make_mesh(boost_prism, mat_gold_coin, Vector3(0.0, -0.14, 0.0), Vector3(180.0, 0.0, 0.0)))
-		var aura_ring := _make_mesh(mesh_powerup_ring, mat_boost_glow, Vector3.ZERO)
-		pivot.add_child(aura_ring)
-		root.add_child(pivot)
+		var built: Dictionary = _make_sticker_pickup_pivot("res://assets/textures/sticker_speed.png", mat_boost_glow, 1.08)
+		root.add_child(built["pivot"])
 		add_child(root)
-		_boost_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 1.8, "active": false})
+		_boost_pool.append({"node": root, "pivot": built["pivot"], "ring": built["ring"], "phase": float(i) * 1.8, "is_sticker": true, "active": false})
 
-	# 4. 2X SCORE & COIN MULTIPLIER
-	var mult_gem := SphereMesh.new()
-	mult_gem.radius = 0.52
-	mult_gem.height = 1.04
-	mult_gem.radial_segments = 8
-	mult_gem.rings = 4
+	# 4. 2X COINS & SCORE STICKER ("2X CROWN FIRE" — Royal Gold Glow)
 	for i: int in range(MULT_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
-		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 1.35, 0.0)
-		pivot.add_child(_make_mesh(mult_gem, mat_mult_glow, Vector3.ZERO))
-		var aura_ring := _make_mesh(mesh_powerup_ring, mat_gold_coin, Vector3.ZERO)
-		pivot.add_child(aura_ring)
-		root.add_child(pivot)
+		var built: Dictionary = _make_sticker_pickup_pivot("res://assets/textures/sticker_2x.png", mat_mult_glow, 1.05)
+		root.add_child(built["pivot"])
 		add_child(root)
-		_mult_pool.append({"node": root, "pivot": pivot, "ring": aura_ring, "phase": float(i) * 2.1, "active": false})
+		_mult_pool.append({"node": root, "pivot": built["pivot"], "ring": built["ring"], "phase": float(i) * 2.1, "is_sticker": true, "active": false})
+
+	# 5. RARE REVIVAL DIAMOND HEART STICKER (Spawns every 4-5 min — Sapphire Blue Glow!)
+	for i: int in range(REVIVE_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		var built: Dictionary = _make_sticker_pickup_pivot("res://assets/textures/sticker_revive.png", mat_revive_glow, 1.12)
+		root.add_child(built["pivot"])
+		add_child(root)
+		_revive_pool.append({"node": root, "pivot": built["pivot"], "ring": built["ring"], "phase": float(i) * 2.5, "is_sticker": true, "active": false})
 
 func _animate_active_powerups(t: float, dt: float) -> void:
-	for pool: Array[Dictionary] in [_shield_pool, _magnet_pool, _boost_pool, _mult_pool]:
+	for pool: Array[Dictionary] in [_shield_pool, _magnet_pool, _boost_pool, _mult_pool, _revive_pool]:
 		for entry: Dictionary in pool:
 			if not bool(entry["active"]):
 				continue
 			var pivot: Node3D = entry["pivot"]
 			var ring: MeshInstance3D = entry["ring"]
 			var ph: float = float(entry["phase"])
-			pivot.rotation.y += dt * 3.4
-			pivot.position.y = 1.35 + sin(t * 4.5 + ph) * 0.18
-			ring.rotation.x += dt * 2.6
+			if bool(entry.get("is_sticker", false)):
+				# Keep sticker artwork vividly facing player while pulsing & gently swaying!
+				pivot.rotation.y = sin(t * 2.6 + ph) * 0.30
+				var pulse: float = 1.0 + sin(t * 5.2 + ph) * 0.08
+				pivot.scale = Vector3(pulse, pulse, pulse)
+				ring.rotation.z += dt * 3.0
+				ring.rotation.x = sin(t * 2.4 + ph) * 0.42
+			else:
+				pivot.rotation.y += dt * 3.4
+				ring.rotation.x += dt * 2.6
+			pivot.position.y = 1.44 + sin(t * 4.5 + ph) * 0.18
 
 # ---------------------------------------------------------------------------
 # 8. GIANT ANCIENT DEMON TEMPLE GATE & GRAND HINDU MANDIR LANDMARKS
@@ -1532,7 +1655,7 @@ func _build_upright_ancient_tree_obstacle_pool() -> void:
 
 		root.add_child(visual)
 		add_child(root)
-		_ancient_obs_pool.append({"node": root, "visual": visual, "active": false})
+		_ancient_obs_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
 
 # ---------------------------------------------------------------------------
 # 10. TOWERING 3.25M RIGGED PINK CRYSTAL OBSTACLE POOL
@@ -1617,7 +1740,8 @@ func _setup_pink_crystal_pool() -> void:
 			"bones": bone_data,
 			"has_baked_anim": has_baked_anim,
 			"phase": float(i) * 1.7,
-			"active": false
+			"active": false,
+			"warned": false
 		})
 
 func _build_fallback_pink_crystal(pivot: Node3D) -> void:
@@ -1674,16 +1798,21 @@ func clear_obstacles_near_player() -> void:
 		for entry: Dictionary in pool:
 			if bool(entry["active"]):
 				var n: Node3D = entry["node"]
-				if is_instance_valid(n) and n.position.z > -28.0 and n.position.z < 10.0:
+				if is_instance_valid(n) and n.position.z > -32.0 and n.position.z < 10.0:
 					entry["active"] = false
 					n.visible = false
 	for entry: Dictionary in _fire_pool:
 		if bool(entry["active"]):
 			var n: Node3D = entry["node"]
-			if is_instance_valid(n) and n.position.z > -28.0 and n.position.z < 10.0:
+			if is_instance_valid(n) and n.position.z > -32.0 and n.position.z < 10.0:
 				entry["active"] = false
 				_set_fire_entry_playing(entry, false)
 				n.visible = false
+	# Restore any nearby Broken Bridge / Single-Lane Bridge back to solid 3-lane road on revive!
+	for si: int in range(segments.size()):
+		var sz: float = segments[si].position.z
+		if sz > -38.0 and sz < 16.0:
+			_configure_segment_layout(si, SEG_MODE_NORMAL, 0)
 
 func reset_track() -> void:
 	_deactivate_pool(_hurdle_pool)
@@ -1696,6 +1825,7 @@ func reset_track() -> void:
 	_deactivate_pool(_magnet_pool)
 	_deactivate_pool(_boost_pool)
 	_deactivate_pool(_mult_pool)
+	_deactivate_pool(_revive_pool)
 
 	if is_instance_valid(_coin_mmi) and _coin_mmi.multimesh != null:
 		var mm: MultiMesh = _coin_mmi.multimesh
@@ -1713,11 +1843,14 @@ func reset_track() -> void:
 
 	_spawned_index = 0
 	_powerup_cycle = 0
+	_revive_spawn_queued = false
+	_last_seg_special = false
 	for i: int in range(segments.size()):
 		var z_pos: float = -float(i) * SEGMENT_LENGTH
 		segments[i].position = Vector3(0.0, 0.0, z_pos)
+		_configure_segment_layout(i, SEG_MODE_NORMAL, 0)
 		if is_world_loaded and i >= 2:
-			_populate_segment(z_pos)
+			_populate_segment(i, z_pos)
 
 	for gi: int in range(gates.size()):
 		if is_instance_valid(gates[gi]):
@@ -1727,6 +1860,7 @@ func _try_activate_pool(pool: Array[Dictionary], lane: int, z_pos: float) -> boo
 	for entry: Dictionary in pool:
 		if not bool(entry["active"]):
 			entry["active"] = true
+			entry["warned"] = false
 			var n: Node3D = entry["node"]
 			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
 			n.visible = true
@@ -1737,6 +1871,7 @@ func _try_activate_fire_obstacle(lane: int, z_pos: float) -> bool:
 	for entry: Dictionary in _fire_pool:
 		if not bool(entry["active"]):
 			entry["active"] = true
+			entry["warned"] = false
 			var n: Node3D = entry["node"]
 			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
 			n.visible = true
@@ -1750,10 +1885,10 @@ func _try_activate_upright_ancient_tree(lane: int, z_pos: float) -> bool:
 	for entry: Dictionary in _ancient_obs_pool:
 		if not bool(entry["active"]):
 			entry["active"] = true
+			entry["warned"] = false
 			var n: Node3D = entry["node"]
 			var visual: Node3D = entry["visual"]
 			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
-			# Stands 100% STRAIGHT UPRIGHT in the lane!
 			visual.position = Vector3.ZERO
 			visual.rotation_degrees = Vector3(0.0, _rng.randf_range(0.0, 360.0), 0.0)
 			n.visible = true
@@ -1772,12 +1907,63 @@ func _activate_coin(lane: int, y_pos: float, z_pos: float) -> void:
 			_coin_mmi.multimesh.set_instance_transform(ci, Transform3D(Basis.IDENTITY, pos) * _coin_mesh_xf)
 			return
 
-func _populate_segment(z_center: float) -> void:
+func _populate_segment(seg_idx: int, z_center: float) -> void:
 	_spawned_index += 1
+
+	# Difficulty-driven bridge variety (Easy / Medium / Hard)
+	var gap_start: int = 7 if difficulty_mode == 0 else (5 if difficulty_mode == 1 else 3)
+	var gap_chance: float = 0.11 if difficulty_mode == 0 else (0.17 if difficulty_mode == 1 else 0.23)
+	var narrow_start: int = 12 if difficulty_mode == 0 else (6 if difficulty_mode == 1 else 4)
+	var narrow_chance: float = 0.08 if difficulty_mode == 0 else (0.15 if difficulty_mode == 1 else 0.22)
+	var dual_start: int = 26 if difficulty_mode == 0 else (16 if difficulty_mode == 1 else 8)
+	var dual_chance: float = 0.10 if difficulty_mode == 0 else (0.20 if difficulty_mode == 1 else 0.34)
+	var pwr_every: int = 3 if difficulty_mode == 0 else 4
+
+	var seg_mode: int = SEG_MODE_NORMAL
+	var safe_lane: int = _rng.randi_range(-1, 1)
+	if not _last_seg_special:
+		var b_roll: float = _rng.randf()
+		if _spawned_index >= gap_start and b_roll < gap_chance:
+			seg_mode = SEG_MODE_GAP
+		elif _spawned_index >= narrow_start and b_roll < (gap_chance + narrow_chance):
+			seg_mode = SEG_MODE_NARROW
+
+	_configure_segment_layout(seg_idx, seg_mode, safe_lane)
+	_last_seg_special = (seg_mode != SEG_MODE_NORMAL)
+
+	# --- SPECIAL SEGMENT 1: BROKEN BRIDGE GAP (Jump Over Chasm + Guiding Coin Arc!) ---
+	if seg_mode == SEG_MODE_GAP:
+		var arc_lane: int = _rng.randi_range(-1, 1)
+		for step: int in range(4):
+			var cz: float = z_center + 4.5 - float(step) * 3.0
+			var cy: float = 2.55 if (step == 1 or step == 2) else 1.45
+			_activate_coin(arc_lane, cy, cz)
+		if _revive_spawn_queued:
+			if _try_activate_pool(_revive_pool, arc_lane, z_center + 8.5):
+				_revive_spawn_queued = false
+		return
+
+	# --- SPECIAL SEGMENT 2: SINGLE-LANE NARROW BRIDGE (1 Safe Bridge Lane Only!) ---
+	if seg_mode == SEG_MODE_NARROW:
+		if _revive_spawn_queued:
+			if _try_activate_pool(_revive_pool, safe_lane, z_center + 7.5):
+				_revive_spawn_queued = false
+		elif _spawned_index % pwr_every == 2:
+			_spawn_next_powerup(safe_lane, z_center + 7.5)
+		# On Hard mode, occasionally add a single jumpable hurdle on the narrow bridge!
+		var narrow_hurdle: bool = (difficulty_mode == 2 and _rng.randf() < 0.38)
+		if narrow_hurdle:
+			_try_activate_pool(_hurdle_pool, safe_lane, z_center - 1.5)
+		for step: int in range(4):
+			var cz: float = z_center + 4.0 - float(step) * 3.2
+			var cy: float = 2.30 if (narrow_hurdle and (step == 1 or step == 2)) else 1.05
+			_activate_coin(safe_lane, cy, cz)
+		return
+
+	# --- STANDARD 3-LANE TEMPLE BRIDGE ---
 	var blocked_lane: int = _rng.randi_range(-1, 1)
 	var is_jumpable: bool = false
 
-	# Periodic Upright Tall Ancient Tree obstacle (Swipe Dodge!)
 	if _spawned_index >= 5 and (_spawned_index % 8 == 5):
 		if _try_activate_upright_ancient_tree(blocked_lane, z_center):
 			is_jumpable = false
@@ -1787,55 +1973,50 @@ func _populate_segment(z_center: float) -> void:
 	else:
 		var roll: float = _rng.randf()
 		if roll < 0.18:
-			# 1. Tree Arch -> Slide Under!
 			_try_activate_pool(_arch_pool, blocked_lane, z_center)
 			is_jumpable = false
 		elif roll < 0.36:
-			# 2. Upright Twisted Tree -> Jump Over OR Swipe!
 			_try_activate_pool(_hurdle_pool, blocked_lane, z_center)
 			is_jumpable = true
 		elif roll < 0.52 and _try_activate_fire_obstacle(blocked_lane, z_center):
-			# 3. Blazing Chair -> Jump Over OR Swipe!
 			is_jumpable = true
 		elif roll < 0.68:
-			# 4. Japanese Torii Gate -> Swipe OR Jump Over!
 			_try_activate_pool(_torii_pool, blocked_lane, z_center)
 			is_jumpable = true
 		elif roll < 0.85 and _try_activate_pool(_goblin_pool, blocked_lane, z_center - 4.0):
-			# 5. BIG 2.35m Rigged Charging Goblin -> Switch Path!
 			is_jumpable = false
 		elif _try_activate_pool(_crystal_pool, blocked_lane, z_center):
-			# 6. Rigged Pink Crystal -> Swipe Dodge!
 			is_jumpable = false
 		else:
 			_try_activate_pool(_torii_pool, blocked_lane, z_center)
 			is_jumpable = true
 
-	# Clean well-spaced Powerups (placed ahead in an open lane, never overlapping obstacles!)
+	# Glowing Powerups (or rare 4-5 min Diamond Revival Heart!)
 	var powerup_lane: int = -99
-	if _spawned_index >= 2 and (_spawned_index % 4 == 2):
+	if _revive_spawn_queued:
 		powerup_lane = blocked_lane
 		while powerup_lane == blocked_lane:
 			powerup_lane = _rng.randi_range(-1, 1)
-		match _powerup_cycle % 4:
-			0: _try_activate_pool(_shield_pool, powerup_lane, z_center + 8.5)
-			1: _try_activate_pool(_magnet_pool, powerup_lane, z_center + 8.5)
-			2: _try_activate_pool(_boost_pool, powerup_lane, z_center + 8.5)
-			_: _try_activate_pool(_mult_pool, powerup_lane, z_center + 8.5)
-		_powerup_cycle += 1
+		if _try_activate_pool(_revive_pool, powerup_lane, z_center + 8.5):
+			_revive_spawn_queued = false
+	elif _spawned_index >= 2 and (_spawned_index % pwr_every == 2):
+		powerup_lane = blocked_lane
+		while powerup_lane == blocked_lane:
+			powerup_lane = _rng.randi_range(-1, 1)
+		_spawn_next_powerup(powerup_lane, z_center + 8.5)
 
-	# Clean secondary obstacle later in the run (spaced 11m away, always leaves 1+ clear lane!)
-	if _spawned_index > 18 and _rng.randf() < 0.20:
+	# Difficulty-scaled secondary obstacle (always leaves 1+ clear lane!)
+	if _spawned_index >= dual_start and _rng.randf() < dual_chance:
 		var other_lane: int = blocked_lane
 		while other_lane == blocked_lane:
 			other_lane = _rng.randi_range(-1, 1)
 		if other_lane != powerup_lane:
 			if _rng.randf() < 0.5:
-				_try_activate_pool(_hurdle_pool, other_lane, z_center - 11.0)
+				_try_activate_pool(_hurdle_pool, other_lane, z_center - 10.5)
 			else:
-				_try_activate_pool(_arch_pool, other_lane, z_center - 11.0)
+				_try_activate_pool(_arch_pool, other_lane, z_center - 10.5)
 
-	# 4 Spinning 3D Stylized Coins in a crisp clean line (never colliding with powerups!)
+	# 4 Spinning 3D Stylized Coins in a crisp clean line
 	var coin_lane: int = blocked_lane
 	if not is_jumpable or _rng.randf() < 0.65:
 		for _try_i: int in range(6):
@@ -1850,6 +2031,14 @@ func _populate_segment(z_center: float) -> void:
 			cy = 2.25 if (step == 1 or step == 2) else 1.50
 		_activate_coin(coin_lane, cy, cz)
 
+func _spawn_next_powerup(lane: int, z_pos: float) -> void:
+	match _powerup_cycle % 4:
+		0: _try_activate_pool(_boost_pool, lane, z_pos)
+		1: _try_activate_pool(_mult_pool, lane, z_pos)
+		2: _try_activate_pool(_shield_pool, lane, z_pos)
+		_: _try_activate_pool(_magnet_pool, lane, z_pos)
+	_powerup_cycle += 1
+
 func advance_track(delta: float, speed: float, player_pos: Vector3, player_sliding: bool, shield_active: bool = false, magnet_active: bool = false, boost_active: bool = false) -> void:
 	var dz: float = speed * delta
 	var px: float = player_pos.x
@@ -1857,19 +2046,45 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 	var hit_detected: bool = false
 	var smash_through: bool = shield_active or boost_active
 
-	# 1. Scroll & recycle 6 segments
+	# 1. Scroll, recycle, warn & check hazards on track segments (Broken Bridges & Single-Lane Narrow Bridges!)
 	var min_z: float = 0.0
 	for seg: Node3D in segments:
 		seg.position.z += dz
 		if seg.position.z < min_z:
 			min_z = seg.position.z
 
-	for seg: Node3D in segments:
+	for si: int in range(segments.size()):
+		var seg: Node3D = segments[si]
 		if seg.position.z > SEGMENT_LENGTH:
 			var new_z: float = min_z - SEGMENT_LENGTH
 			seg.position.z = new_z
 			min_z = new_z
-			_populate_segment(new_z)
+			_populate_segment(si, new_z)
+		elif si < _seg_data.size():
+			var sd: Dictionary = _seg_data[si]
+			var smode: int = int(sd["mode"])
+			var sz: float = seg.position.z
+			if smode == SEG_MODE_GAP:
+				if not bool(sd["warned"]) and sz > -36.0 and sz < -10.0:
+					sd["warned"] = true
+					hazard_warning.emit("gap", "⚠ BROKEN BRIDGE AHEAD — SWIPE UP TO JUMP!", Color(1.0, 0.34, 0.14))
+				if absf(sz) < 2.20 and py < 0.36:
+					if not boost_active and not hit_detected:
+						hit_detected = true
+						if shield_active:
+							_configure_segment_layout(si, SEG_MODE_NORMAL, 0)
+			elif smode == SEG_MODE_NARROW:
+				var slane: int = int(sd["safe_lane"])
+				if not bool(sd["warned"]) and sz > -38.0 and sz < -12.0:
+					sd["warned"] = true
+					var lname: String = "LEFT" if slane < 0 else ("RIGHT" if slane > 0 else "CENTER")
+					hazard_warning.emit("narrow", "⚠ SINGLE BRIDGE — STAY " + lname + " LANE!", Color(1.0, 0.84, 0.16))
+				var safe_x: float = float(slane) * LANE_WIDTH
+				if absf(sz) < 9.6 and absf(px - safe_x) > 1.55 and py < 0.55:
+					if not boost_active and not hit_detected:
+						hit_detected = true
+						if shield_active:
+							_configure_segment_layout(si, SEG_MODE_NORMAL, 0)
 
 	# 2. Scroll & recycle Demon Temple Gates
 	if not gates.is_empty():
@@ -1891,6 +2106,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		var n: Node3D = entry["node"]
 		n.position.z += dz
 		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("jump", "↑ LOW OBSTACLE — SWIPE UP TO JUMP!", Color(1.0, 0.72, 0.16))
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
@@ -1910,6 +2128,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		var n: Node3D = entry["node"]
 		n.position.z += dz
 		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("swipe", "← → BLOCKED LANE — SWIPE LEFT OR RIGHT!", Color(1.0, 0.42, 0.78))
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
@@ -1929,6 +2150,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		var n: Node3D = entry["node"]
 		n.position.z += dz
 		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("slide", "↓ TREE ARCH — SWIPE DOWN TO SLIDE!", Color(0.18, 0.94, 1.0))
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
@@ -1948,6 +2172,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		var n: Node3D = entry["node"]
 		n.position.z += dz
 		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("swipe", "← → TORII GATE — SWIPE LEFT/RIGHT OR JUMP!", Color(1.0, 0.44, 0.34))
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
@@ -1967,6 +2194,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		var n: Node3D = entry["node"]
 		n.position.z += dz
 		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("jump", "↑ FIRE OBSTACLE — SWIPE UP TO JUMP!", Color(1.0, 0.54, 0.14))
 		if oz > 10.0:
 			entry["active"] = false
 			_set_fire_entry_playing(entry, false)
@@ -1981,13 +2211,17 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			elif not hit_detected:
 				hit_detected = true
 
-	# 8. BIG 2.35m Rigged Charging Goblins (Switch Path to Dodge!)
+	# 8. BIG 2.60m Rigged Charging Goblins (Switch Path to Dodge!)
+	var goblin_mult: float = 1.14 if difficulty_mode == 0 else (1.24 if difficulty_mode == 1 else 1.34)
 	for entry: Dictionary in _goblin_pool:
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
-		n.position.z += dz * 1.24
+		n.position.z += dz * goblin_mult
 		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -28.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("swipe", "← → CHARGING GOBLIN — SWIPE LEFT OR RIGHT!", Color(1.0, 0.30, 0.24))
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
@@ -2007,6 +2241,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		var n: Node3D = entry["node"]
 		n.position.z += dz
 		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("swipe", "← → CRYSTAL BLOCK — SWIPE LEFT OR RIGHT!", Color(1.0, 0.34, 0.86))
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
@@ -2019,7 +2256,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			elif not hit_detected:
 				hit_detected = true
 
-	# 10. All 4 Powerup Pickups (Shield, Magnet, Turbo Boost, 2X Multiplier)
+	# 10. All 5 Glowing Powerup Pickups (Shield, Magnet, Speed Boost, 2X Coins, Diamond Revival Heart!)
 	for entry: Dictionary in _shield_pool:
 		if not bool(entry["active"]):
 			continue
@@ -2028,7 +2265,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if n.position.z > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
+		elif absf(n.position.z) < 1.32 and absf(n.position.x - px) < 1.30:
 			entry["active"] = false
 			n.visible = false
 			shield_collected.emit()
@@ -2041,7 +2278,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if n.position.z > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
+		elif absf(n.position.z) < 1.32 and absf(n.position.x - px) < 1.30:
 			entry["active"] = false
 			n.visible = false
 			magnet_collected.emit()
@@ -2054,7 +2291,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if n.position.z > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
+		elif absf(n.position.z) < 1.32 and absf(n.position.x - px) < 1.30:
 			entry["active"] = false
 			n.visible = false
 			boost_collected.emit()
@@ -2067,10 +2304,23 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if n.position.z > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(n.position.z) < 1.25 and absf(n.position.x - px) < 1.25:
+		elif absf(n.position.z) < 1.32 and absf(n.position.x - px) < 1.30:
 			entry["active"] = false
 			n.visible = false
 			multiplier_collected.emit()
+
+	for entry: Dictionary in _revive_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		if n.position.z > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(n.position.z) < 1.40 and absf(n.position.x - px) < 1.35:
+			entry["active"] = false
+			n.visible = false
+			revive_collected.emit()
 
 	# 11. Spinning 3D Stylized Coins (ONE MultiMesh Draw Call + Magnetic Pull!)
 	if is_instance_valid(_coin_mmi) and _coin_mmi.multimesh != null:
