@@ -38,6 +38,7 @@ jobs:
                       print(f"Removing invalid tiny placeholder {f}")
                       f.unlink()
           '
+          python3 tools/bake_temple_textures.py
           sudo apt-get update -qq
           sudo apt-get install -y -qq blender
           python3 tools/optimize_scenery_ci.py

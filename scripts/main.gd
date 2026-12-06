@@ -50,9 +50,21 @@ func _ready() -> void:
 	_setup_camera()
 	_setup_world_nodes()
 	_setup_hud()
+	_apply_quality_mode(quality_mode)
 	_open_home_page()
 
 var sun_light: DirectionalLight3D
+
+func _apply_quality_mode(mode: int) -> void:
+	quality_mode = clampi(mode, 0, 2)
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		match quality_mode:
+			0: vp.scaling_3d_scale = 0.72
+			1: vp.scaling_3d_scale = 0.82
+			_: vp.scaling_3d_scale = 1.0
+	if is_instance_valid(spawner):
+		spawner.call("set_quality_mode", quality_mode)
 
 func _apply_difficulty_tuning() -> void:
 	match difficulty_mode:
@@ -78,33 +90,29 @@ func _setup_environment_and_lights() -> void:
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.14, 0.42, 0.74)
-	sky_mat.sky_horizon_color = Color(0.98, 0.74, 0.42)
-	sky_mat.ground_bottom_color = Color(0.10, 0.16, 0.09)
+	sky_mat.sky_horizon_color = Color(0.98, 0.72, 0.40)
+	sky_mat.ground_bottom_color = Color(0.11, 0.16, 0.09)
 	sky_mat.ground_horizon_color = Color(0.56, 0.46, 0.28)
 	sky.sky_material = sky_mat
 	env.sky = sky
 
-	# Real Sky PBR Ambient & Reflections + ACES Cinematic Tone Mapping = Crisp HD Visuals!
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.72
-	env.ambient_light_energy = 0.72
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
-	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.03
-	env.adjustment_contrast = 1.09
-	env.adjustment_saturation = 1.18
+	# Single-pass GLES3 lighting: ZERO offscreen HDR/post-process FBOs, ZERO shadow-map passes!
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.96, 0.90, 0.80)
+	env.ambient_light_energy = 0.82
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.adjustment_enabled = false
 
-	# Push fog well past 76m so everything ahead is razor-sharp & vibrant (never muddy!)
+	# Lightweight depth fog only far down the track (>72m) so foreground stays 100% sharp & vivid
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.90, 0.72, 0.48)
+	env.fog_light_color = Color(0.92, 0.72, 0.45)
 	env.fog_light_energy = 0.58
-	env.fog_depth_curve = 1.45
-	env.fog_depth_begin = 76.0
-	env.fog_depth_end = 152.0
-	env.fog_sky_affect = 0.16
+	env.fog_depth_curve = 1.4
+	env.fog_depth_begin = 72.0
+	env.fog_depth_end = 136.0
+	env.fog_sky_affect = 0.14
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -112,18 +120,15 @@ func _setup_environment_and_lights() -> void:
 
 	sun_light = DirectionalLight3D.new()
 	sun_light.add_to_group("sun_lights")
-	sun_light.light_color = Color(1.0, 0.94, 0.82)
-	sun_light.light_energy = 1.65
-	sun_light.shadow_enabled = (quality_mode >= 1)
-	sun_light.directional_shadow_max_distance = 34.0
-	sun_light.shadow_bias = 0.04
-	sun_light.shadow_opacity = 0.65
-	sun_light.rotation_degrees = Vector3(-44.0, -34.0, 0.0)
+	sun_light.light_color = Color(1.0, 0.93, 0.80)
+	sun_light.light_energy = 1.60
+	sun_light.shadow_enabled = false
+	sun_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
 	add_child(sun_light)
 
 	var fill := DirectionalLight3D.new()
-	fill.light_color = Color(0.58, 0.80, 0.96)
-	fill.light_energy = 0.42
+	fill.light_color = Color(0.60, 0.80, 0.94)
+	fill.light_energy = 0.36
 	fill.shadow_enabled = false
 	fill.rotation_degrees = Vector3(-24.0, 142.0, 0.0)
 	add_child(fill)
@@ -193,11 +198,8 @@ func _on_character_selected(char_id: String) -> void:
 	_save_data()
 
 func _on_quality_changed(mode: int) -> void:
-	quality_mode = mode
 	_low_fps_streak = 0
-	spawner.call("set_quality_mode", mode)
-	if is_instance_valid(sun_light):
-		sun_light.shadow_enabled = (quality_mode >= 1)
+	_apply_quality_mode(mode)
 	_save_data()
 
 func _on_difficulty_changed(mode: int) -> void:
@@ -211,16 +213,12 @@ func _on_fps_toggled(enabled: bool) -> void:
 
 func _on_telemetry_updated(fps: float, frame_ms: float, draw_calls: int, ram_mb: float) -> void:
 	hud.call("update_telemetry", fps, frame_ms, draw_calls, ram_mb)
-	# Automatic zero-lag protection during active runs on lower-end Android GPUs
 	if current_page == GamePage.PLAYING and quality_mode > 0:
-		if fps > 5.0 and fps < 38.0:
+		if fps > 5.0 and fps < 40.0:
 			_low_fps_streak += 1
-			if _low_fps_streak >= 5:
+			if _low_fps_streak >= 4:
 				_low_fps_streak = 0
-				quality_mode = maxi(0, quality_mode - 1)
-				spawner.call("set_quality_mode", quality_mode)
-				if is_instance_valid(sun_light):
-					sun_light.shadow_enabled = (quality_mode >= 1)
+				_apply_quality_mode(quality_mode - 1)
 				hud.call("configure_settings", quality_mode, difficulty_mode, show_fps)
 		else:
 			_low_fps_streak = 0

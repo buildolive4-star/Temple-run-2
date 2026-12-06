@@ -61,6 +61,7 @@ var character_catalog: Array[Dictionary] = []
 var collider: CollisionShape3D
 var capsule_shape: CapsuleShape3D
 var model_pivot: Node3D
+var blob_shadow: MeshInstance3D
 var active_model_root: Node3D
 var fallback_mesh: MeshInstance3D
 var skeleton: Skeleton3D
@@ -97,6 +98,8 @@ func _ready() -> void:
 
 	model_pivot = Node3D.new()
 	add_child(model_pivot)
+
+	_build_ground_blob_shadow()
 
 	_dust_mat = StandardMaterial3D.new()
 	_dust_mat.albedo_color = Color(0.86, 0.77, 0.62, 0.70)
@@ -285,7 +288,7 @@ func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D], tar
 	var combined := AABB()
 	var first: bool = true
 	for m: MeshInstance3D in meshes:
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var local_aabb: AABB = m.get_aabb()
 		var xform: Transform3D = m.transform
 		var p: Node = m.get_parent()
@@ -486,6 +489,33 @@ func _rotate_bone_char_space(key: String, pitch_x: float, yaw_y: float = 0.0, ro
 	else:
 		skeleton.set_bone_pose_rotation(idx, target_q)
 
+func _build_ground_blob_shadow() -> void:
+	blob_shadow = MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.45, 1.45)
+	blob_shadow.mesh = quad
+	blob_shadow.rotation_degrees.x = -90.0
+	blob_shadow.position = Vector3(0.0, 0.03, 0.0)
+	blob_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = false
+	if ResourceLoader.exists("res://assets/textures/blob_shadow.png"):
+		mat.albedo_texture = load("res://assets/textures/blob_shadow.png")
+	else:
+		mat.albedo_color = Color(0.04, 0.03, 0.02, 0.48)
+	blob_shadow.material_override = mat
+	add_child(blob_shadow)
+
+func _update_blob_shadow() -> void:
+	if not is_instance_valid(blob_shadow):
+		return
+	var height_above_floor: float = maxf(0.0, position.y)
+	blob_shadow.position = Vector3(0.0, 0.03 - position.y, 0.0)
+	var s: float = clampf(1.0 - height_above_floor * 0.16, 0.42, 1.05)
+	blob_shadow.scale = Vector3(s, s, s)
+
 func _build_fallback_explorer() -> void:
 	fallback_mesh = MeshInstance3D.new()
 	var cap := CapsuleMesh.new()
@@ -598,6 +628,7 @@ func request_slide() -> void:
 func _physics_process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
 	_update_dust(dt)
+	_update_blob_shadow()
 
 	if is_crashed:
 		crash_timer += dt
