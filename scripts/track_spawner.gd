@@ -12,9 +12,9 @@ const GATE_COUNT: int = 2
 const GATE_SPACING: float = 100.0
 const GATE_TARGET_WIDTH: float = 20.5
 
-const CRYSTAL_POOL_SIZE: int = 4
+const CRYSTAL_POOL_SIZE: int = 3
 const FALLEN_TREE_POOL_SIZE: int = 2
-const CULL_NEAR_Z: float = 13.0
+const CULL_NEAR_Z: float = 12.0
 
 const SEARCH_FOLDERS: Array[String] = [
 	"res://",
@@ -207,7 +207,7 @@ func _hash2(x: int, y: int) -> float:
 	return float(n & 0x7FFF) / 32767.0
 
 func _generate_temple_stone_textures() -> Array[ImageTexture]:
-	var sz: int = 256
+	var sz: int = 512
 	var albedo_img: Image = Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
 	var normal_img: Image = Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
 	var heights := PackedFloat32Array()
@@ -233,50 +233,50 @@ func _generate_temple_stone_textures() -> Array[ImageTexture]:
 			var edge_d: float = minf(dx_edge, dy_edge)
 
 			var tile_var: float = _hash2(col_idx + 11, row_idx + 23)
-			var grain_fine: float = _hash2(x, y)
-			var grain_med: float = _hash2(x >> 2, y >> 2)
-			var grain_coarse: float = _hash2(x >> 4, y >> 4)
+			var grain_fine: float = _hash2(x >> 1, y >> 1)
+			var grain_med: float = _hash2(x >> 3, y >> 3)
+			var grain_coarse: float = _hash2(x >> 5, y >> 5)
 
-			var crack_v: float = absf((col_local_x - row_local_y * 1.15) - (tile_var * 28.0 - 14.0))
-			var has_crack: bool = tile_var > 0.68 and crack_v < 1.35
+			var crack_v: float = absf((col_local_x - row_local_y * 1.15) - (tile_var * 52.0 - 26.0))
+			var has_crack: bool = tile_var > 0.66 and crack_v < 2.2
 
-			var h_val: float = 0.72 + (tile_var - 0.5) * 0.10 + (grain_med - 0.5) * 0.09 + (grain_fine - 0.5) * 0.04
-			var r: float = 0.49 + (tile_var - 0.5) * 0.12 + (grain_med - 0.5) * 0.06
-			var g: float = 0.43 + (tile_var - 0.5) * 0.10 + (grain_med - 0.5) * 0.05
-			var b: float = 0.34 + (tile_var - 0.5) * 0.08 + (grain_med - 0.5) * 0.04
+			var h_val: float = 0.72 + (tile_var - 0.5) * 0.11 + (grain_med - 0.5) * 0.09 + (grain_fine - 0.5) * 0.04
+			var r: float = 0.52 + (tile_var - 0.5) * 0.13 + (grain_med - 0.5) * 0.07
+			var g: float = 0.45 + (tile_var - 0.5) * 0.11 + (grain_med - 0.5) * 0.06
+			var b: float = 0.35 + (tile_var - 0.5) * 0.09 + (grain_med - 0.5) * 0.05
 
-			if edge_d < 3.0:
-				var groove_t: float = edge_d / 3.0
-				h_val = lerpf(0.15, h_val, groove_t)
-				var moss_chance: float = clampf((grain_coarse - 0.42) * 2.2, 0.0, 1.0)
-				r = lerpf(lerpf(0.17, 0.21, moss_chance), r, groove_t)
-				g = lerpf(lerpf(0.15, 0.34, moss_chance), g, groove_t)
-				b = lerpf(lerpf(0.12, 0.14, moss_chance), b, groove_t)
-			elif edge_d < 6.0:
-				var bevel_boost: float = (1.0 - (edge_d - 3.0) / 3.0) * 0.07
+			if edge_d < 5.5:
+				var groove_t: float = edge_d / 5.5
+				h_val = lerpf(0.12, h_val, groove_t)
+				var moss_chance: float = clampf((grain_coarse - 0.40) * 2.2, 0.0, 1.0)
+				r = lerpf(lerpf(0.16, 0.20, moss_chance), r, groove_t)
+				g = lerpf(lerpf(0.14, 0.36, moss_chance), g, groove_t)
+				b = lerpf(lerpf(0.11, 0.14, moss_chance), b, groove_t)
+			elif edge_d < 11.0:
+				var bevel_boost: float = (1.0 - (edge_d - 5.5) / 5.5) * 0.08
 				r += bevel_boost
 				g += bevel_boost * 0.92
 				b += bevel_boost * 0.78
-				h_val += 0.05
+				h_val += 0.06
 
 			if has_crack:
-				h_val -= 0.22
-				r *= 0.62
-				g *= 0.62
-				b *= 0.60
+				h_val -= 0.24
+				r *= 0.58
+				g *= 0.58
+				b *= 0.56
 
 			var u_norm: float = float(x) / float(sz)
 			var edge_moss_zone: float = maxf(0.0, (0.14 - minf(u_norm, 1.0 - u_norm)) / 0.14)
 			var moss_amt: float = clampf(edge_moss_zone * (0.45 + grain_coarse * 0.85), 0.0, 0.75)
 			if moss_amt > 0.05:
-				r = lerpf(r, 0.20 + grain_med * 0.06, moss_amt)
-				g = lerpf(g, 0.36 + grain_med * 0.10, moss_amt)
-				b = lerpf(b, 0.14 + grain_med * 0.04, moss_amt)
+				r = lerpf(r, 0.19 + grain_med * 0.06, moss_amt)
+				g = lerpf(g, 0.38 + grain_med * 0.10, moss_amt)
+				b = lerpf(b, 0.13 + grain_med * 0.04, moss_amt)
 
 			heights[y * sz + x] = clampf(h_val, 0.0, 1.0)
 			albedo_img.set_pixel(x, y, Color(clampf(r, 0.0, 1.0), clampf(g, 0.0, 1.0), clampf(b, 0.0, 1.0), 1.0))
 
-	var strength: float = 3.2
+	var strength: float = 3.8
 	for y: int in range(sz):
 		var ym: int = (y - 1 + sz) % sz
 		var yp: int = (y + 1) % sz
@@ -347,9 +347,9 @@ func _create_materials() -> void:
 	mat_stone_floor.albedo_texture = stone_textures[0]
 	mat_stone_floor.normal_enabled = true
 	mat_stone_floor.normal_texture = stone_textures[1]
-	mat_stone_floor.normal_scale = 0.85
-	mat_stone_floor.roughness = 0.84
-	mat_stone_floor.uv1_scale = Vector3(1.5, 3.2, 1.0)
+	mat_stone_floor.normal_scale = 1.18
+	mat_stone_floor.roughness = 0.72
+	mat_stone_floor.uv1_scale = Vector3(1.5, 3.0, 1.0)
 	mat_stone_floor.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 	mat_carved_trim = StandardMaterial3D.new()
@@ -1160,25 +1160,28 @@ func _sync_scenery_group(grp: Dictionary) -> void:
 	var slots: Array = grp["slots"]
 	var far_limit: float = -float(grp["cull_far"]) * _cull_scale
 	var active_cap: int = maxi(2, int(round(float(slots.size()) * _density_ratio)))
-	var zero_xf := Transform3D(Basis.from_scale(Vector3(0.0001, 0.0001, 0.0001)), Vector3(0.0, -120.0, 0.0))
 
+	# Compact ONLY visible slots into indices 0 .. vis_count-1 and set visible_instance_count!
+	# Off-screen scenery instances now execute ZERO GPU vertex shaders!
+	var vis_xforms: Array[Transform3D] = []
 	for i: int in range(slots.size()):
+		if i >= active_cap:
+			break
 		var slot: Dictionary = slots[i]
 		var z_pos: float = float(slot["z"])
-		var is_vis: bool = (i < active_cap) and (z_pos >= far_limit) and (z_pos <= CULL_NEAR_Z)
-		var world_xf: Transform3D = zero_xf
-		if is_vis:
+		if z_pos >= far_limit and z_pos <= CULL_NEAR_Z:
 			var sc: float = float(slot["scale"])
 			var b: Basis = Basis.from_euler(Vector3(float(slot["tilt_x"]), float(slot["yaw"]), float(slot["tilt_z"])))
 			b = b.scaled(Vector3(sc, sc, sc))
-			world_xf = Transform3D(b, Vector3(float(slot["x"]), float(slot["y"]), z_pos))
-		for layer: Dictionary in layers:
-			var mm: MultiMesh = layer["mm"]
-			if is_vis:
-				var local_xf: Transform3D = layer["local_xf"]
-				mm.set_instance_transform(i, world_xf * local_xf)
-			else:
-				mm.set_instance_transform(i, zero_xf)
+			vis_xforms.append(Transform3D(b, Vector3(float(slot["x"]), float(slot["y"]), z_pos)))
+
+	var vis_count: int = vis_xforms.size()
+	for layer: Dictionary in layers:
+		var mm: MultiMesh = layer["mm"]
+		var local_xf: Transform3D = layer["local_xf"]
+		mm.visible_instance_count = vis_count
+		for vi: int in range(vis_count):
+			mm.set_instance_transform(vi, vis_xforms[vi] * local_xf)
 
 # ---------------------------------------------------------------------------
 # 5. TRACK RESET, FAIR OBSTACLE SPAWNER & SMOOTH SCROLLING

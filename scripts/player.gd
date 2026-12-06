@@ -285,7 +285,7 @@ func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D], tar
 	var combined := AABB()
 	var first: bool = true
 	for m: MeshInstance3D in meshes:
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		var local_aabb: AABB = m.get_aabb()
 		var xform: Transform3D = m.transform
 		var p: Node = m.get_parent()

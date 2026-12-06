@@ -25,49 +25,22 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Inspect & Protect All 3D Models for Smooth 60 FPS Mobile APK
+      - name: Optimize Heavy Static Scenery (Keep All Rigged Models & 1K PBR Textures 100% HD)
         run: |
           python3 -c '
-          import json, pathlib, struct
+          import pathlib
           for folder in [".", "Asset", "incoming/models", "processed/models"]:
               p = pathlib.Path(folder)
               if not p.exists():
                   continue
               for f in sorted(p.iterdir()):
-                  if f.is_file() and f.suffix.lower() in {".glb", ".gltf"}:
-                      size = f.stat().st_size
-                      raw = f.read_bytes()
-                      if size < 100:
-                          print(f"Removing invalid tiny placeholder {f} ({size} bytes)")
-                          f.unlink()
-                          continue
-                      info = ""
-                      if raw[:4] == b"glTF" and len(raw) > 20:
-                          jlen = struct.unpack_from("<I", raw, 12)[0]
-                          try:
-                              g = json.loads(raw[20:20+jlen].decode("utf-8"))
-                              skins = len(g.get("skins", []))
-                              anims = len(g.get("animations", []))
-                              imgs = len(g.get("images", []))
-                              info = f" | skins={skins} anims={anims} textures={imgs}"
-                          except Exception:
-                              pass
-                      print(f"PACKING 3D MODEL: {f} ({size/1048576:.2f} MB){info}")
+                  if f.is_file() and f.suffix.lower() in {".glb", ".gltf"} and f.stat().st_size < 100:
+                      print(f"Removing invalid tiny placeholder {f}")
+                      f.unlink()
           '
-          NEED_OPT=0
-          for f in *.glb Asset/*.glb incoming/models/*.glb; do
-            if [ -f "$f" ]; then
-              FSIZE=$(stat -c%s "$f")
-              if [ "$FSIZE" -gt 20971520 ]; then
-                NEED_OPT=1
-              fi
-            fi
-          done
-          if [ "$NEED_OPT" -eq 1 ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq blender
-            python3 tools/smart_asset_engine.py || true
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender
+          python3 tools/optimize_scenery_ci.py
 
       - name: Isolate Godot Project From Companion App & Raw Heavy Originals
         run: |
