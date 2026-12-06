@@ -40,14 +40,19 @@ var selected_character_name: String = "Explorer"
 var quality_mode: int = 1
 var difficulty_mode: int = 1
 var show_fps: bool = true
+var sound_enabled: bool = true
+var music_enabled: bool = true
 
-var _world_ready_text: String = "Loading 3D Temple World..."
+var _world_loaded: bool = false
+var _world_ready_text: String = "Loading 3D Temple World... 0%"
 var _low_fps_streak: int = 0
 
 func _ready() -> void:
 	process_priority = 10
 	Engine.max_fps = 0
 	_load_save_data()
+	AudioManager.set_sound_enabled(sound_enabled)
+	AudioManager.set_music_enabled(music_enabled)
 	_apply_difficulty_tuning()
 	_setup_environment_and_lights()
 	_setup_camera()
@@ -63,9 +68,9 @@ func _apply_quality_mode(mode: int) -> void:
 	var vp: Viewport = get_viewport()
 	if vp != null:
 		match quality_mode:
-			0: vp.scaling_3d_scale = 0.72
-			1: vp.scaling_3d_scale = 0.82
-			_: vp.scaling_3d_scale = 1.0
+			0: vp.scaling_3d_scale = 0.65
+			1: vp.scaling_3d_scale = 0.75
+			_: vp.scaling_3d_scale = 0.90
 	if is_instance_valid(spawner):
 		spawner.call("set_quality_mode", quality_mode)
 
@@ -221,26 +226,33 @@ func _setup_hud() -> void:
 	hud.quality_changed.connect(_on_quality_changed)
 	hud.difficulty_changed.connect(_on_difficulty_changed)
 	hud.fps_toggled.connect(_on_fps_toggled)
+	hud.sound_toggled.connect(_on_sound_toggled)
+	hud.music_toggled.connect(_on_music_toggled)
 	hud.pause_pressed.connect(_on_pause_pressed)
 	hud.resume_pressed.connect(_on_resume_pressed)
 
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
-	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps)
+	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
+	hud.call("set_world_ready", false, 0, _world_ready_text)
 	PerformanceManager.telemetry_updated.connect(_on_telemetry_updated)
 
 func _on_environment_progress(loaded: int, total: int, label: String) -> void:
+	var pct: int = clampi(int(round(float(loaded) / maxf(float(total), 1.0) * 100.0)), 0, 100)
 	if loaded >= total:
+		_world_loaded = true
 		_world_ready_text = "%s Ready • Temple World Loaded" % selected_character_name
+		hud.call("set_world_ready", true, 100, _world_ready_text)
 	else:
-		_world_ready_text = "Loading %s (%d/%d)..." % [label, loaded, total]
-	hud.call("update_home_status", _world_ready_text)
+		_world_loaded = false
+		_world_ready_text = "Loading %s (%d%%)..." % [label, pct]
+		hud.call("set_world_ready", false, pct, _world_ready_text)
 
 func _on_character_model_loaded(char_id: String, display_name: String, _model_path: String) -> void:
 	selected_character_id = char_id
 	selected_character_name = display_name
-	if _world_ready_text.contains("Ready"):
+	if _world_loaded:
 		_world_ready_text = "%s Ready • Temple World Loaded" % display_name
-		hud.call("update_home_status", _world_ready_text)
+		hud.call("set_world_ready", true, 100, _world_ready_text)
 
 func _on_character_selected(char_id: String) -> void:
 	selected_character_id = char_id
@@ -261,15 +273,25 @@ func _on_fps_toggled(enabled: bool) -> void:
 	show_fps = enabled
 	_save_data()
 
+func _on_sound_toggled(enabled: bool) -> void:
+	sound_enabled = enabled
+	AudioManager.set_sound_enabled(enabled)
+	_save_data()
+
+func _on_music_toggled(enabled: bool) -> void:
+	music_enabled = enabled
+	AudioManager.set_music_enabled(enabled)
+	_save_data()
+
 func _on_telemetry_updated(fps: float, frame_ms: float, draw_calls: int, ram_mb: float) -> void:
 	hud.call("update_telemetry", fps, frame_ms, draw_calls, ram_mb)
 	if current_page == GamePage.PLAYING and quality_mode > 0:
-		if fps > 5.0 and fps < 40.0:
+		if fps > 5.0 and fps < 42.0:
 			_low_fps_streak += 1
-			if _low_fps_streak >= 4:
+			if _low_fps_streak >= 3:
 				_low_fps_streak = 0
 				_apply_quality_mode(quality_mode - 1)
-				hud.call("configure_settings", quality_mode, difficulty_mode, show_fps)
+				hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
 		else:
 			_low_fps_streak = 0
 
@@ -280,6 +302,7 @@ func _open_home_page() -> void:
 	is_game_over = false
 	camera_shake = 0.0
 	run_speed = start_speed
+	AudioManager.set_gameplay_intensity(false)
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	spawner.call("reset_track")
@@ -290,6 +313,7 @@ func _open_characters_page() -> void:
 	current_page = GamePage.CHARACTERS
 	is_running = false
 	is_game_over = false
+	AudioManager.set_gameplay_intensity(false)
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
@@ -300,10 +324,14 @@ func _open_settings_page() -> void:
 	current_page = GamePage.SETTINGS
 	is_running = false
 	is_game_over = false
-	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps)
+	AudioManager.set_gameplay_intensity(false)
+	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
 	hud.call("show_settings")
 
 func _start_run() -> void:
+	# Do NOT allow starting until 100% of 3D models are completely loaded!
+	if not _world_loaded:
+		return
 	get_tree().paused = false
 	current_page = GamePage.PLAYING
 	is_running = true
@@ -314,6 +342,7 @@ func _start_run() -> void:
 	coins_collected = 0
 	camera_shake = 0.0
 	_low_fps_streak = 0
+	AudioManager.set_gameplay_intensity(true)
 	player.call("reset_player")
 	player.call("set_showcase_mode", false)
 	player.call("set_running_state", true, run_speed)
@@ -325,6 +354,7 @@ func _on_pause_pressed() -> void:
 		return
 	current_page = GamePage.PAUSED
 	get_tree().paused = true
+	AudioManager.set_gameplay_intensity(false)
 	hud.call("show_pause")
 
 func _on_resume_pressed() -> void:
@@ -332,12 +362,14 @@ func _on_resume_pressed() -> void:
 		return
 	current_page = GamePage.PLAYING
 	get_tree().paused = false
+	AudioManager.set_gameplay_intensity(true)
 	hud.call("hide_pause")
 
 func _on_coin_collected() -> void:
 	if not is_running or is_game_over:
 		return
 	coins_collected += 1
+	AudioManager.play_coin()
 
 func _on_obstacle_hit() -> void:
 	if not is_running or is_game_over:
@@ -400,6 +432,8 @@ func _trigger_game_over() -> void:
 	is_game_over = true
 	is_running = false
 	camera_shake = 0.42
+	AudioManager.play_crash()
+	AudioManager.set_gameplay_intensity(false)
 	player.call("trigger_crash")
 
 	var final_score: int = int(distance_traveled * 2.0) + coins_collected * 25
@@ -420,6 +454,8 @@ func _load_save_data() -> void:
 		quality_mode = int(cfg.get_value("settings", "quality_mode", 1))
 		difficulty_mode = int(cfg.get_value("settings", "difficulty_mode", 1))
 		show_fps = bool(cfg.get_value("settings", "show_fps", true))
+		sound_enabled = bool(cfg.get_value("settings", "sound_enabled", true))
+		music_enabled = bool(cfg.get_value("settings", "music_enabled", true))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -439,4 +475,6 @@ func _save_data() -> void:
 	cfg.set_value("settings", "quality_mode", quality_mode)
 	cfg.set_value("settings", "difficulty_mode", difficulty_mode)
 	cfg.set_value("settings", "show_fps", show_fps)
+	cfg.set_value("settings", "sound_enabled", sound_enabled)
+	cfg.set_value("settings", "music_enabled", music_enabled)
 	cfg.save("user://temple_run_save.cfg")

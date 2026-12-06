@@ -34,22 +34,30 @@ var mandir_meshes: Array[MeshInstance3D] = []
 var gates: Array[Node3D] = []
 
 # 100% pre-allocated ZERO-GC runtime pools (NO Area3D, NO new(), NO queue_free() during gameplay!)
-var _hurdle_pool: Array[Dictionary] = []       # Twisted Tree (Jump Over!)
+var _hurdle_pool: Array[Dictionary] = []       # Twisted Tree (Chunky 3D Jump Log!)
 var _arch_pool: Array[Dictionary] = []         # Tree Arch (Slide Under!)
 var _torii_pool: Array[Dictionary] = []        # Japanese Torii Gate (Swipe Dodge!)
-var _fire_pool: Array[Dictionary] = []         # Animated Fire (Left/Center/Right Path Change!)
+var _fire_pool: Array[Dictionary] = []         # Animated Fire (Big Blazing Obstacle — Path Change!)
 var _crystal_pool: Array[Dictionary] = []      # Rigged Pink Crystal (Swipe Dodge!)
-var _fallen_tree_pool: Array[Dictionary] = []  # Fallen Ancient Tree (Jump Over!)
-var _coin_pool: Array[Dictionary] = []         # 3D Stylized Coins (Spinning Pickups!)
+var _fallen_tree_pool: Array[Dictionary] = []  # Fallen Ancient Tree (Falls ACROSS Lane — Jump!)
+
+# ALL 32 Spinning 3D Gold Coins rendered in ONE SINGLE GPU DRAW CALL via MultiMeshInstance3D!
+var _coin_mmi: MultiMeshInstance3D
+var _coin_mesh_xf: Transform3D = Transform3D.IDENTITY
+var _coin_active: PackedByteArray = PackedByteArray()
+var _coin_pos: PackedVector3Array = PackedVector3Array()
+var _coin_rot: PackedFloat32Array = PackedFloat32Array()
+var _hidden_xf := Transform3D(Basis.from_scale(Vector3(0.0001, 0.0001, 0.0001)), Vector3(0.0, -80.0, 80.0))
 
 # Cached Ancient Tree mesh data reused for Fallen Tree Obstacle (0 extra VRAM!)
 var _ancient_tree_meshes: Array[Dictionary] = []
 
 # Quality mode: 0 = Smooth, 1 = Balanced (Default), 2 = High
 var quality_mode: int = 1
-var _scenery_vis_range: float = 108.0
+var _scenery_vis_range: float = 104.0
+var is_world_loaded: bool = false
 
-# Progressive frame-budgeted GLB loader (instant Home Screen with zero startup freeze!)
+# Progressive frame-budgeted GLB loader
 var _load_step: int = 0
 var _load_timer: float = 0.0
 const TOTAL_LOAD_STEPS: int = 11
@@ -67,12 +75,10 @@ var mat_wood_beam: StandardMaterial3D
 var mat_gold_coin: StandardMaterial3D
 var mat_flame: StandardMaterial3D
 var mat_pink_glow: StandardMaterial3D
-var mat_tree_warn: StandardMaterial3D
 var mat_slide_warn: StandardMaterial3D
-var mat_fire_ring: StandardMaterial3D
 var mat_torii_seal: StandardMaterial3D
 
-# Shared reusable meshes
+# Shared reusable meshes & batched segment ArrayMeshes (cuts ~80 draw calls/frame!)
 var mesh_road: BoxMesh
 var mesh_curb_base: BoxMesh
 var mesh_curb_cap: BoxMesh
@@ -86,6 +92,14 @@ var mesh_brazier_bowl: CylinderMesh
 var mesh_flame_orb: SphereMesh
 var mesh_mandir_plinth: BoxMesh
 
+var _seg_carved_even: ArrayMesh
+var _seg_carved_odd: ArrayMesh
+var _seg_dark_even: ArrayMesh
+var _seg_moss_both: ArrayMesh
+var _seg_banks_both: ArrayMesh
+var _seg_gold_inlays: ArrayMesh
+var _seg_flames_even: ArrayMesh
+
 var mesh_hurdle_body: BoxMesh
 var mesh_hurdle_glow: BoxMesh
 var mesh_hurdle_cap: BoxMesh
@@ -97,7 +111,6 @@ var mesh_monolith_core: BoxMesh
 var mesh_monolith_cap: BoxMesh
 var mesh_coin: CylinderMesh
 var mesh_crystal_ring: CylinderMesh
-var mesh_tree_warn_bar: BoxMesh
 var mesh_slide_warn_bar: BoxMesh
 var mesh_torii_seal_bar: BoxMesh
 
@@ -109,17 +122,21 @@ func _ready() -> void:
 	_rng.randomize()
 	_create_materials()
 	_create_shared_meshes()
+	_bake_batched_segment_meshes()
 	_build_track_pool()
 	_build_initial_obstacle_pools()
-	_build_coin_pool()
+	_build_coin_multimesh_pool()
 	set_quality_mode(1)
 
 func set_quality_mode(mode: int) -> void:
 	quality_mode = clampi(mode, 0, 2)
 	match quality_mode:
-		0: _scenery_vis_range = 82.0
-		1: _scenery_vis_range = 108.0
-		_: _scenery_vis_range = 136.0
+		0: _scenery_vis_range = 76.0
+		1: _scenery_vis_range = 104.0
+		_: _scenery_vis_range = 134.0
+	# Only enable heavy per-pixel normal mapping on High quality; baked albedo stays sharp on Smooth/Balanced!
+	if mat_stone_floor != null:
+		mat_stone_floor.normal_enabled = (quality_mode >= 2 and mat_stone_floor.normal_texture != null)
 	for mi: MeshInstance3D in scenery_meshes:
 		if is_instance_valid(mi):
 			mi.visibility_range_end = _scenery_vis_range
@@ -134,7 +151,7 @@ func _process(delta: float) -> void:
 
 	if _load_step < TOTAL_LOAD_STEPS:
 		_load_timer += dt
-		if _load_timer >= 0.04:
+		if _load_timer >= 0.03:
 			_load_timer = 0.0
 			_run_next_load_step()
 
@@ -144,7 +161,7 @@ func _process(delta: float) -> void:
 func _run_next_load_step() -> void:
 	match _load_step:
 		0:
-			_upgrade_coin_pool_with_glb()
+			_upgrade_coin_multimesh_with_glb()
 			environment_progress.emit(1, TOTAL_LOAD_STEPS, "3D Gold Coins")
 		1:
 			_upgrade_tree_arch_slide_pool()
@@ -194,6 +211,8 @@ func _run_next_load_step() -> void:
 				[3],
 				9.6, 10.2, 13.0, -0.35, 0.92, 1.14, false, 1
 			)
+			is_world_loaded = true
+			reset_track()
 			environment_progress.emit(11, TOTAL_LOAD_STEPS, "Temple World Ready")
 	_load_step += 1
 
@@ -216,12 +235,12 @@ func _create_materials() -> void:
 	else:
 		mat_stone_floor.albedo_color = Color(0.50, 0.43, 0.33)
 	if stone_normal != null:
-		mat_stone_floor.normal_enabled = true
 		mat_stone_floor.normal_texture = stone_normal
-		mat_stone_floor.normal_scale = 1.15
+		mat_stone_floor.normal_scale = 1.10
+		mat_stone_floor.normal_enabled = false
 	mat_stone_floor.roughness = 0.74
 	mat_stone_floor.uv1_scale = Vector3(1.5, 3.0, 1.0)
-	mat_stone_floor.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat_stone_floor.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 	mat_carved_trim = StandardMaterial3D.new()
 	if trim_albedo != null:
@@ -230,7 +249,7 @@ func _create_materials() -> void:
 		mat_carved_trim.albedo_color = Color(0.56, 0.45, 0.30)
 	mat_carved_trim.roughness = 0.68
 	mat_carved_trim.uv1_scale = Vector3(1.0, 2.0, 1.0)
-	mat_carved_trim.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat_carved_trim.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 	mat_dark_stone = StandardMaterial3D.new()
 	mat_dark_stone.albedo_color = Color(0.24, 0.22, 0.19)
@@ -247,7 +266,7 @@ func _create_materials() -> void:
 		mat_jungle_bank.albedo_color = Color(0.18, 0.32, 0.12)
 	mat_jungle_bank.roughness = 0.95
 	mat_jungle_bank.uv1_scale = Vector3(5.0, 4.0, 1.0)
-	mat_jungle_bank.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat_jungle_bank.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 	mat_gold_inlay = StandardMaterial3D.new()
 	mat_gold_inlay.albedo_color = Color(0.84, 0.65, 0.24)
@@ -269,27 +288,17 @@ func _create_materials() -> void:
 	mat_ember.emission_energy_multiplier = 1.6
 
 	mat_pink_glow = StandardMaterial3D.new()
-	mat_pink_glow.albedo_color = Color(1.0, 0.28, 0.76, 0.78)
+	mat_pink_glow.albedo_color = Color(1.0, 0.28, 0.76, 0.55)
 	mat_pink_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat_pink_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
-	mat_tree_warn = StandardMaterial3D.new()
-	mat_tree_warn.albedo_color = Color(0.95, 0.74, 0.14, 0.80)
-	mat_tree_warn.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_tree_warn.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-
 	mat_slide_warn = StandardMaterial3D.new()
-	mat_slide_warn.albedo_color = Color(0.18, 0.88, 0.96, 0.78)
+	mat_slide_warn.albedo_color = Color(0.18, 0.88, 0.96, 0.55)
 	mat_slide_warn.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat_slide_warn.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
-	mat_fire_ring = StandardMaterial3D.new()
-	mat_fire_ring.albedo_color = Color(1.0, 0.36, 0.06, 0.82)
-	mat_fire_ring.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_fire_ring.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-
 	mat_torii_seal = StandardMaterial3D.new()
-	mat_torii_seal.albedo_color = Color(0.98, 0.18, 0.14, 0.84)
+	mat_torii_seal.albedo_color = Color(0.98, 0.18, 0.14, 0.78)
 	mat_torii_seal.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat_torii_seal.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
@@ -384,20 +393,68 @@ func _create_shared_meshes() -> void:
 	mesh_coin.rings = 1
 
 	mesh_crystal_ring = CylinderMesh.new()
-	mesh_crystal_ring.top_radius = 1.05
-	mesh_crystal_ring.bottom_radius = 1.12
-	mesh_crystal_ring.height = 0.05
+	mesh_crystal_ring.top_radius = 0.98
+	mesh_crystal_ring.bottom_radius = 1.04
+	mesh_crystal_ring.height = 0.04
 	mesh_crystal_ring.radial_segments = 14
 	mesh_crystal_ring.rings = 1
 
-	mesh_tree_warn_bar = BoxMesh.new()
-	mesh_tree_warn_bar.size = Vector3(2.25, 0.04, 0.70)
-
 	mesh_slide_warn_bar = BoxMesh.new()
-	mesh_slide_warn_bar.size = Vector3(2.30, 0.04, 0.80)
+	mesh_slide_warn_bar.size = Vector3(2.25, 0.035, 0.55)
 
 	mesh_torii_seal_bar = BoxMesh.new()
-	mesh_torii_seal_bar.size = Vector3(1.95, 0.12, 0.16)
+	mesh_torii_seal_bar.size = Vector3(1.95, 0.12, 0.14)
+
+func _merge_parts(parts: Array[Dictionary]) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part: Dictionary in parts:
+		var m: Mesh = part["mesh"]
+		var xf: Transform3D = part["xf"]
+		st.append_from(m, 0, xf)
+	return st.commit()
+
+func _bake_batched_segment_meshes() -> void:
+	# Combine matching-material segment meshes ONCE at startup -> slashes ~80 draw calls/frame!
+	var carved_odd_parts: Array[Dictionary] = []
+	var carved_even_parts: Array[Dictionary] = []
+	var dark_even_parts: Array[Dictionary] = []
+	var moss_parts: Array[Dictionary] = []
+	var bank_parts: Array[Dictionary] = []
+	var flame_parts: Array[Dictionary] = []
+
+	for side: float in [-1.0, 1.0]:
+		var curb_xf := Transform3D(Basis.IDENTITY, Vector3(side * 5.32, 0.14, 0.0))
+		carved_odd_parts.append({"mesh": mesh_curb_base, "xf": curb_xf})
+		carved_even_parts.append({"mesh": mesh_curb_base, "xf": curb_xf})
+		moss_parts.append({"mesh": mesh_curb_cap, "xf": Transform3D(Basis.IDENTITY, Vector3(side * 5.20, 0.94, 0.0))})
+		bank_parts.append({
+			"mesh": mesh_jungle_bank,
+			"xf": Transform3D(Basis.from_euler(Vector3(0.0, 0.0, deg_to_rad(side * 3.5))), Vector3(side * 18.6, -0.58, 0.0))
+		})
+		var px: float = side * 5.45
+		carved_even_parts.append({"mesh": mesh_pillar_shaft, "xf": Transform3D(Basis.IDENTITY, Vector3(px, 2.45, 0.0))})
+		dark_even_parts.append({"mesh": mesh_pillar_base, "xf": Transform3D(Basis.IDENTITY, Vector3(px, 0.38, 0.0))})
+		dark_even_parts.append({"mesh": mesh_pillar_cap, "xf": Transform3D(Basis.IDENTITY, Vector3(px, 4.42, 0.0))})
+		dark_even_parts.append({"mesh": mesh_brazier_bowl, "xf": Transform3D(Basis.IDENTITY, Vector3(px, 4.78, 0.0))})
+		flame_parts.append({"mesh": mesh_flame_orb, "xf": Transform3D(Basis.IDENTITY, Vector3(px, 5.18, 0.0))})
+
+	var gold_parts: Array[Dictionary] = []
+	for div_x: float in [-1.35, 1.35]:
+		gold_parts.append({"mesh": mesh_lane_strip, "xf": Transform3D(Basis.IDENTITY, Vector3(div_x, 0.012, 0.0))})
+	for mz: float in [-6.5, 0.0, 6.5]:
+		gold_parts.append({
+			"mesh": mesh_center_medallion,
+			"xf": Transform3D(Basis.from_euler(Vector3(0.0, deg_to_rad(45.0), 0.0)), Vector3(0.0, 0.014, mz))
+		})
+
+	_seg_carved_odd = _merge_parts(carved_odd_parts)
+	_seg_carved_even = _merge_parts(carved_even_parts)
+	_seg_dark_even = _merge_parts(dark_even_parts)
+	_seg_moss_both = _merge_parts(moss_parts)
+	_seg_banks_both = _merge_parts(bank_parts)
+	_seg_gold_inlays = _merge_parts(gold_parts)
+	_seg_flames_even = _merge_parts(flame_parts)
 
 func _make_mesh(mesh_res: Mesh, mat: Material, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -422,37 +479,18 @@ func _build_track_pool() -> void:
 
 func _create_temple_segment(seg_index: int) -> Node3D:
 	var root := Node3D.new()
+	# Only 5-7 batched draw calls per segment instead of 18!
 	root.add_child(_make_mesh(mesh_road, mat_stone_floor, Vector3(0.0, -0.4, 0.0)))
+	root.add_child(_make_mesh(_seg_moss_both, mat_moss_stone, Vector3.ZERO))
+	root.add_child(_make_mesh(_seg_banks_both, mat_jungle_bank, Vector3.ZERO))
+	root.add_child(_make_mesh(_seg_gold_inlays, mat_gold_inlay, Vector3.ZERO))
 
-	for side: float in [-1.0, 1.0]:
-		root.add_child(_make_mesh(mesh_curb_base, mat_carved_trim, Vector3(side * 5.32, 0.14, 0.0)))
-		root.add_child(_make_mesh(mesh_curb_cap, mat_moss_stone, Vector3(side * 5.20, 0.94, 0.0)))
-		root.add_child(_make_mesh(
-			mesh_jungle_bank,
-			mat_jungle_bank,
-			Vector3(side * 18.6, -0.58, 0.0),
-			Vector3(0.0, 0.0, side * 3.5)
-		))
-
-		# Pillars ONLY on even segments (0, 2, 4, 6) so odd Shrine segments (1, 5) stay 100% unobstructed!
-		if seg_index % 2 == 0:
-			var px: float = side * 5.45
-			root.add_child(_make_mesh(mesh_pillar_base, mat_dark_stone, Vector3(px, 0.38, 0.0)))
-			root.add_child(_make_mesh(mesh_pillar_shaft, mat_carved_trim, Vector3(px, 2.45, 0.0)))
-			root.add_child(_make_mesh(mesh_pillar_cap, mat_dark_stone, Vector3(px, 4.42, 0.0)))
-			root.add_child(_make_mesh(mesh_brazier_bowl, mat_dark_stone, Vector3(px, 4.78, 0.0)))
-			root.add_child(_make_mesh(mesh_flame_orb, mat_flame, Vector3(px, 5.18, 0.0)))
-
-	for div_x: float in [-1.35, 1.35]:
-		root.add_child(_make_mesh(mesh_lane_strip, mat_gold_inlay, Vector3(div_x, 0.012, 0.0)))
-
-	for mz: float in [-6.5, 0.0, 6.5]:
-		root.add_child(_make_mesh(
-			mesh_center_medallion,
-			mat_gold_inlay,
-			Vector3(0.0, 0.014, mz),
-			Vector3(0.0, 45.0, 0.0)
-		))
+	if seg_index % 2 == 0:
+		root.add_child(_make_mesh(_seg_carved_even, mat_carved_trim, Vector3.ZERO))
+		root.add_child(_make_mesh(_seg_dark_even, mat_dark_stone, Vector3.ZERO))
+		root.add_child(_make_mesh(_seg_flames_even, mat_flame, Vector3.ZERO))
+	else:
+		root.add_child(_make_mesh(_seg_carved_odd, mat_carved_trim, Vector3.ZERO))
 
 	var holder := Node3D.new()
 	root.add_child(holder)
@@ -460,7 +498,7 @@ func _create_temple_segment(seg_index: int) -> Node3D:
 	return root
 
 # ---------------------------------------------------------------------------
-# ZERO-ALLOCATION PRE-WARMED OBSTACLE & COIN POOLS (Upgraded with GLBs on load!)
+# ZERO-ALLOCATION PRE-WARMED OBSTACLE POOLS & SINGLE-DRAW-CALL MULTIMESH COINS
 # ---------------------------------------------------------------------------
 func _build_initial_obstacle_pools() -> void:
 	for i: int in range(HURDLE_POOL_SIZE):
@@ -501,16 +539,29 @@ func _build_initial_obstacle_pools() -> void:
 		add_child(n)
 		_torii_pool.append({"node": n, "visual": visual, "active": false})
 
-func _build_coin_pool() -> void:
+func _build_coin_multimesh_pool() -> void:
+	_coin_active.resize(COIN_POOL_SIZE)
+	_coin_pos.resize(COIN_POOL_SIZE)
+	_coin_rot.resize(COIN_POOL_SIZE)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh_coin
+	mm.instance_count = COIN_POOL_SIZE
+	_coin_mesh_xf = Transform3D(Basis.from_euler(Vector3(deg_to_rad(90.0), 0.0, 0.0)), Vector3.ZERO)
+
 	for i: int in range(COIN_POOL_SIZE):
-		var n := Node3D.new()
-		n.visible = false
-		n.position = Vector3(0.0, -40.0, 40.0)
-		var visual := Node3D.new()
-		visual.add_child(_make_mesh(mesh_coin, mat_gold_coin, Vector3.ZERO, Vector3(90.0, 0.0, 0.0)))
-		n.add_child(visual)
-		add_child(n)
-		_coin_pool.append({"node": n, "visual": visual, "active": false})
+		_coin_active[i] = 0
+		_coin_pos[i] = Vector3(0.0, -80.0, 80.0)
+		_coin_rot[i] = 0.0
+		mm.set_instance_transform(i, _hidden_xf)
+
+	_coin_mmi = MultiMeshInstance3D.new()
+	_coin_mmi.multimesh = mm
+	_coin_mmi.material_override = mat_gold_coin
+	_coin_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_coin_mmi.extra_cull_margin = 160.0
+	add_child(_coin_mmi)
 
 func _find_asset_path(candidates: Array[String], keywords: Array[String], exclude_keywords: Array[String] = []) -> String:
 	for p: String in candidates:
@@ -655,23 +706,23 @@ func _attach_mesh_entries(parent: Node3D, mesh_set: Array[Dictionary], vis_range
 		parent.add_child(mi)
 
 # ---------------------------------------------------------------------------
-# 1. 3D STYLIZED GOLD COIN POOL (stylized_coin.glb — Shared Single GPU Mesh!)
+# 1. 3D STYLIZED GOLD COIN MULTIMESH (1 SINGLE DRAW CALL FOR ALL 32 COINS!)
 # ---------------------------------------------------------------------------
-func _upgrade_coin_pool_with_glb() -> void:
+func _upgrade_coin_multimesh_with_glb() -> void:
 	var coin_path: String = _find_asset_path(
 		["res://stylized_coin.glb", "res://processed/models/stylized_coin.glb"],
 		["stylized_coin", "coin"]
 	)
 	if coin_path == "":
 		return
-	var coin_meshes: Array[Dictionary] = _extract_normalized_meshes(coin_path, 0.86, true)
+	var coin_meshes: Array[Dictionary] = _extract_normalized_meshes(coin_path, 0.90, true)
 	if coin_meshes.is_empty():
 		return
 
-	for entry: Dictionary in _coin_pool:
-		var visual: Node3D = entry["visual"]
-		_clear_children(visual)
-		_attach_mesh_entries(visual, coin_meshes, 96.0)
+	var md: Dictionary = coin_meshes[0]
+	_coin_mmi.multimesh.mesh = md["mesh"]
+	_coin_mmi.material_override = md["mat"]
+	_coin_mesh_xf = md["local_xf"]
 
 # ---------------------------------------------------------------------------
 # 2. TREE ARCH SLIDE-UNDER OBSTACLE (tree arch 3d model-reduced.glb)
@@ -683,30 +734,30 @@ func _upgrade_tree_arch_slide_pool() -> void:
 	)
 	if arch_path == "":
 		return
-	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(arch_path, 2.55, false)
+	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(arch_path, 1.95, false)
 	if raw_meshes.is_empty():
 		return
 
 	var sz: Vector3 = raw_meshes[0]["aabb_size"]
 	var rotate_90: bool = sz.z > sz.x * 1.12
 	var span_w: float = sz.z if rotate_90 else sz.x
-	var width_fix: float = clampf(2.75 / maxf(span_w, 0.25), 0.72, 1.35)
+	var width_fix: float = clampf(3.05 / maxf(span_w, 0.25), 0.72, 1.25)
 
 	for entry: Dictionary in _arch_pool:
 		var visual: Node3D = entry["visual"]
 		_clear_children(visual)
-		# Crisp cyan slide-under cue strip on the stone floor
-		visual.add_child(_make_mesh(mesh_slide_warn_bar, mat_slide_warn, Vector3(0.0, 0.028, 0.0)))
+		visual.add_child(_make_mesh(mesh_slide_warn_bar, mat_slide_warn, Vector3(0.0, 0.025, 0.0)))
 		var holder := Node3D.new()
 		if rotate_90:
 			holder.rotation_degrees.y = 90.0
-		holder.scale = Vector3(width_fix, 0.96, width_fix)
-		holder.position = Vector3(0.0, -0.06, 0.0)
+		# Natural lush arch proportions (no skinny squashing, clear underpass for sliding!)
+		holder.scale = Vector3(width_fix, 1.06, width_fix)
+		holder.position = Vector3(0.0, -0.04, 0.0)
 		_attach_mesh_entries(holder, raw_meshes, 104.0)
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
-# 3. TWISTED TREE JUMP-OVER OBSTACLE (twisted tree 3d model-reduced.glb)
+# 3. TWISTED TREE JUMP-OVER OBSTACLE (Chunky 3D Fallen Log — NEVER Flat!)
 # ---------------------------------------------------------------------------
 func _upgrade_twisted_tree_jump_pool() -> void:
 	var twist_path: String = _find_asset_path(
@@ -715,36 +766,24 @@ func _upgrade_twisted_tree_jump_pool() -> void:
 	)
 	if twist_path == "":
 		return
-	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(twist_path, 2.35, true)
+	# Normalize uniformly to 2.40m length and lay sideways across the lane (100% uniform 3D scale!)
+	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(twist_path, 2.40, true)
 	if raw_meshes.is_empty():
 		return
-
-	var sz: Vector3 = raw_meshes[0]["aabb_size"]
-	var is_upright: bool = sz.y > sz.x * 1.15
 
 	for entry: Dictionary in _hurdle_pool:
 		var visual: Node3D = entry["visual"]
 		_clear_children(visual)
-		# Bright golden jump-over cue strip right below the twisted hurdle
-		visual.add_child(_make_mesh(mesh_tree_warn_bar, mat_tree_warn, Vector3(0.0, 0.028, 0.0)))
 		var holder := Node3D.new()
-		if is_upright:
-			# Lay upright twisted tree horizontally across the lane as an unmistakable jump hurdle!
-			holder.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-			var thickness: float = maxf(sz.x, sz.z)
-			var thick_scale: float = clampf(0.76 / maxf(thickness, 0.25), 0.35, 1.10)
-			holder.scale = Vector3(thick_scale, 1.0, thick_scale)
-			holder.position = Vector3(0.0, 0.42, 0.0)
-		else:
-			var h_scale: float = clampf(0.78 / maxf(sz.y, 0.25), 0.30, 1.15)
-			var w_scale: float = clampf(2.35 / maxf(sz.x, 0.25), 0.45, 1.20)
-			holder.scale = Vector3(w_scale, h_scale, minf(w_scale, 1.0))
-			holder.position = Vector3(0.0, 0.40, 0.0)
+		# Lay 3D twisted tree horizontally across the lane with ZERO non-uniform squashing!
+		holder.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+		holder.scale = Vector3(0.95, 0.95, 0.95)
+		holder.position = Vector3(0.0, 0.56, 0.0)
 		_attach_mesh_entries(holder, raw_meshes, 102.0)
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
-# 4. ANIMATED FIRE OBSTACLE POOL (fire_animation.glb — Left/Center/Right Dodge!)
+# 4. ANIMATED FIRE OBSTACLE POOL (Big Blazing Core + Half Overdraw!)
 # ---------------------------------------------------------------------------
 func _setup_fire_animation_pool() -> void:
 	var fire_path: String = _find_asset_path(
@@ -773,20 +812,40 @@ func _setup_fire_animation_pool() -> void:
 			if inst is Node3D:
 				var root3d: Node3D = inst as Node3D
 				_strip_collisions(root3d)
-				var meshes: Array[MeshInstance3D] = []
-				_collect_meshes(root3d, meshes)
-				if not meshes.is_empty():
-					var aabb: AABB = _compute_combined_aabb(root3d, meshes)
-					var s_h: float = 2.40 / maxf(aabb.size.y, 0.01)
-					var horiz_max: float = maxf(aabb.size.x, aabb.size.z)
-					var s_w: float = 1.95 / maxf(horiz_max, 0.01)
+				var all_meshes: Array[MeshInstance3D] = []
+				_collect_meshes(root3d, all_meshes)
+
+				var core_meshes: Array[MeshInstance3D] = []
+				var visible_meshes: Array[MeshInstance3D] = []
+				var sphere_idx: int = 0
+				for m: MeshInstance3D in all_meshes:
+					var mlow: String = m.name.to_lower()
+					# Hide ugly gray square floor plane!
+					if mlow.begins_with("plane"):
+						m.visible = false
+						continue
+					# Cut transparent smoke overdraw in HALF by keeping every 2nd smoke sphere!
+					if mlow.contains("sphere"):
+						sphere_idx += 1
+						if sphere_idx % 2 == 0:
+							m.visible = false
+							continue
+					else:
+						core_meshes.append(m)
+					m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					m.visibility_range_end = 104.0
+					visible_meshes.append(m)
+
+				var ref_meshes: Array[MeshInstance3D] = core_meshes if not core_meshes.is_empty() else visible_meshes
+				if not ref_meshes.is_empty():
+					var core_aabb: AABB = _compute_combined_aabb(root3d, ref_meshes)
+					var s_h: float = 1.85 / maxf(core_aabb.size.y, 0.01)
+					var horiz_max: float = maxf(core_aabb.size.x, core_aabb.size.z)
+					var s_w: float = 1.85 / maxf(horiz_max, 0.01)
 					var s: float = clampf(minf(s_h, s_w), 0.01, 500.0)
 					root3d.scale = Vector3(s, s, s)
-					var c: Vector3 = aabb.get_center()
-					root3d.position = Vector3(-c.x * s, -aabb.position.y * s, -c.z * s)
-					for m: MeshInstance3D in meshes:
-						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 104.0
+					var c: Vector3 = core_aabb.get_center()
+					root3d.position = Vector3(-c.x * s, -core_aabb.position.y * s, -c.z * s)
 
 					_collect_animation_players(root3d, anim_players)
 					for ap: AnimationPlayer in anim_players:
@@ -796,7 +855,7 @@ func _setup_fire_animation_pool() -> void:
 							var anim_res: Animation = ap.get_animation(first_anim)
 							if anim_res != null:
 								anim_res.loop_mode = Animation.LOOP_LINEAR
-							ap.speed_scale = 1.15
+							ap.speed_scale = 1.25
 							ap.play(first_anim)
 							ap.pause()
 							has_baked_anim = true
@@ -820,7 +879,6 @@ func _setup_fire_animation_pool() -> void:
 		else:
 			_build_fallback_fire(pivot)
 
-		root.add_child(_make_mesh(mesh_crystal_ring, mat_fire_ring, Vector3(0.0, 0.03, 0.0)))
 		root.add_child(pivot)
 		add_child(root)
 		_fire_pool.append({
@@ -836,11 +894,11 @@ func _setup_fire_animation_pool() -> void:
 
 func _build_fallback_fire(pivot: Node3D) -> void:
 	var cone := CylinderMesh.new()
-	cone.top_radius = 0.05
-	cone.bottom_radius = 0.65
-	cone.height = 2.20
+	cone.top_radius = 0.08
+	cone.bottom_radius = 0.72
+	cone.height = 2.30
 	cone.radial_segments = 8
-	pivot.add_child(_make_mesh(cone, mat_ember, Vector3(0.0, 1.10, 0.0)))
+	pivot.add_child(_make_mesh(cone, mat_ember, Vector3(0.0, 1.15, 0.0)))
 
 func _set_fire_entry_playing(entry: Dictionary, playing: bool) -> void:
 	var aps: Array = entry["anim_players"]
@@ -849,9 +907,8 @@ func _set_fire_entry_playing(entry: Dictionary, playing: bool) -> void:
 			var ap: AnimationPlayer = ap_var as AnimationPlayer
 			if playing:
 				var anims: PackedStringArray = ap.get_animation_list()
-				if not anims.is_empty():
-					if not ap.is_playing():
-						ap.play(anims[0])
+				if not anims.is_empty() and not ap.is_playing():
+					ap.play(anims[0])
 			else:
 				if ap.is_playing():
 					ap.pause()
@@ -865,12 +922,12 @@ func _animate_active_fires(t: float) -> void:
 			continue
 		var ph: float = float(entry["phase"])
 		var pivot: Node3D = entry["pivot"]
-		var flicker_y: float = 1.0 + sin(t * 11.5 + ph) * 0.06 + cos(t * 17.0 + ph) * 0.03
-		var flicker_xz: float = 1.0 + sin(t * 9.0 + ph + 1.2) * 0.045
+		var flicker_y: float = 1.0 + sin(t * 10.5 + ph) * 0.05
+		var flicker_xz: float = 1.0 + sin(t * 8.5 + ph + 1.2) * 0.035
 		pivot.scale = Vector3(flicker_xz, flicker_y, flicker_xz)
 
 		if not bool(entry["has_baked_anim"]):
-			pivot.rotation.y = sin(t * 3.2 + ph) * 0.16
+			pivot.rotation.y = sin(t * 3.0 + ph) * 0.14
 			var skel: Skeleton3D = entry["skeleton"]
 			if skel != null:
 				var bones: Array = entry["bones"]
@@ -882,7 +939,7 @@ func _animate_active_fires(t: float) -> void:
 					skel.set_bone_pose_rotation(bi, (rest_q * q_delta).normalized())
 
 # ---------------------------------------------------------------------------
-# 5. JAPANESE TORII GATE SWIPE-DODGE OBSTACLE (japanese_tori_gate (1).glb)
+# 5. JAPANESE TORII GATE SWIPE-DODGE OBSTACLE (Uniform Crisp 1-Lane Gate!)
 # ---------------------------------------------------------------------------
 func _upgrade_torii_gate_dodge_pool() -> void:
 	var torii_path: String = _find_asset_path(
@@ -891,21 +948,19 @@ func _upgrade_torii_gate_dodge_pool() -> void:
 	)
 	if torii_path == "":
 		return
-	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(torii_path, 3.05, false)
+	var raw_meshes: Array[Dictionary] = _extract_normalized_meshes(torii_path, 2.35, false)
 	if raw_meshes.is_empty():
 		return
 
 	var sz: Vector3 = raw_meshes[0]["aabb_size"]
 	var rotate_90: bool = sz.z > sz.x * 1.12
 	var span_w: float = sz.z if rotate_90 else sz.x
-	var fit_scale: float = clampf(2.42 / maxf(span_w, 0.25), 0.55, 1.25)
+	var fit_scale: float = clampf(2.85 / maxf(span_w, 0.25), 0.70, 1.35)
 
 	for entry: Dictionary in _torii_pool:
 		var visual: Node3D = entry["visual"]
 		_clear_children(visual)
-		# Crimson danger seal bar & floor ring clearly signifying "SWIPE LEFT/RIGHT TO DODGE"!
-		visual.add_child(_make_mesh(mesh_crystal_ring, mat_torii_seal, Vector3(0.0, 0.028, 0.0)))
-		visual.add_child(_make_mesh(mesh_torii_seal_bar, mat_torii_seal, Vector3(0.0, 1.18, 0.0)))
+		visual.add_child(_make_mesh(mesh_torii_seal_bar, mat_torii_seal, Vector3(0.0, 1.15, 0.0)))
 		var holder := Node3D.new()
 		if rotate_90:
 			holder.rotation_degrees.y = 90.0
@@ -1093,7 +1148,7 @@ func _build_fallen_tree_obstacle_pool() -> void:
 		var visual := Node3D.new()
 		if not _ancient_tree_meshes.is_empty():
 			var fallen_pivot := Node3D.new()
-			fallen_pivot.scale = Vector3(0.46, 0.46, 0.46)
+			fallen_pivot.scale = Vector3(0.32, 0.32, 0.32)
 			_attach_mesh_entries(fallen_pivot, _ancient_tree_meshes, 98.0)
 			visual.add_child(fallen_pivot)
 		else:
@@ -1103,7 +1158,6 @@ func _build_fallen_tree_obstacle_pool() -> void:
 			log_mesh.height = 2.6
 			visual.add_child(_make_mesh(log_mesh, mat_wood_beam, Vector3(0.0, 0.42, 0.0), Vector3(0.0, 0.0, 90.0)))
 
-		root.add_child(_make_mesh(mesh_tree_warn_bar, mat_tree_warn, Vector3(0.0, 0.03, 0.0)))
 		root.add_child(visual)
 		add_child(root)
 		_fallen_tree_pool.append({
@@ -1252,7 +1306,13 @@ func reset_track() -> void:
 	_deactivate_pool(_torii_pool)
 	_deactivate_pool(_crystal_pool)
 	_deactivate_pool(_fallen_tree_pool)
-	_deactivate_pool(_coin_pool)
+
+	if is_instance_valid(_coin_mmi) and _coin_mmi.multimesh != null:
+		var mm: MultiMesh = _coin_mmi.multimesh
+		for ci: int in range(COIN_POOL_SIZE):
+			_coin_active[ci] = 0
+			mm.set_instance_transform(ci, _hidden_xf)
+
 	for entry: Dictionary in _fire_pool:
 		entry["active"] = false
 		_set_fire_entry_playing(entry, false)
@@ -1265,7 +1325,7 @@ func reset_track() -> void:
 	for i: int in range(segments.size()):
 		var z_pos: float = -float(i) * SEGMENT_LENGTH
 		segments[i].position = Vector3(0.0, 0.0, z_pos)
-		if i >= 2:
+		if is_world_loaded and i >= 2:
 			_populate_segment(z_pos)
 
 	for gi: int in range(gates.size()):
@@ -1294,6 +1354,8 @@ func _try_activate_fire_obstacle(lane: int, z_pos: float) -> bool:
 	return false
 
 func _try_activate_fallen_tree_obstacle(lane: int, z_pos: float) -> bool:
+	if _ancient_tree_meshes.is_empty():
+		return false
 	for entry: Dictionary in _fallen_tree_pool:
 		if not bool(entry["active"]):
 			entry["active"] = true
@@ -1301,24 +1363,23 @@ func _try_activate_fallen_tree_obstacle(lane: int, z_pos: float) -> bool:
 			var visual: Node3D = entry["visual"]
 			var side_sign: float = -1.0 if lane <= 0 else 1.0
 			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
-			if not _ancient_tree_meshes.is_empty():
-				visual.position = Vector3(side_sign * 2.15, 0.35, 0.0)
-				visual.rotation_degrees = Vector3(0.0, 0.0, -side_sign * 84.0)
-			else:
-				visual.position = Vector3.ZERO
-				visual.rotation_degrees = Vector3.ZERO
+			# FIXED right-hand Z-rotation sign: falls DIRECTLY ACROSS the lane (never off the road!)
+			visual.position = Vector3(side_sign * 1.55, 0.45, 0.0)
+			visual.rotation_degrees = Vector3(0.0, 0.0, side_sign * 84.0)
 			n.visible = true
 			return true
 	return false
 
 func _activate_coin(lane: int, y_pos: float, z_pos: float) -> void:
-	for entry: Dictionary in _coin_pool:
-		if not bool(entry["active"]):
-			entry["active"] = true
-			var n: Node3D = entry["node"]
-			n.position = Vector3(float(lane) * LANE_WIDTH, y_pos, z_pos)
-			n.rotation.y = 0.0
-			n.visible = true
+	if not is_instance_valid(_coin_mmi) or _coin_mmi.multimesh == null:
+		return
+	for ci: int in range(COIN_POOL_SIZE):
+		if _coin_active[ci] == 0:
+			_coin_active[ci] = 1
+			var pos := Vector3(float(lane) * LANE_WIDTH, y_pos, z_pos)
+			_coin_pos[ci] = pos
+			_coin_rot[ci] = 0.0
+			_coin_mmi.multimesh.set_instance_transform(ci, Transform3D(Basis.IDENTITY, pos) * _coin_mesh_xf)
 			return
 
 func _populate_segment(z_center: float) -> void:
@@ -1369,7 +1430,7 @@ func _populate_segment(z_center: float) -> void:
 		else:
 			_try_activate_pool(_arch_pool, other_lane, z_center - 8.5)
 
-	# 4 Spinning 3D Stylized Coins (arcing cleanly over jump hurdles or guiding open lanes!)
+	# 4 Spinning 3D Stylized Coins (1 GPU draw call for all coins!)
 	var coin_lane: int = blocked_lane
 	if not is_jumpable or _rng.randf() < 0.62:
 		while coin_lane == blocked_lane:
@@ -1493,23 +1554,28 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		elif not hit_detected and absf(oz) < 0.62 and absf(n.position.x - px) < 0.85 and py < 2.15:
 			hit_detected = true
 
-	# 9. Spinning 3D Stylized Coins (Instant Pickup!)
-	var spin_step: float = delta * 4.5
-	var p_mid_y: float = py + 0.90
-	for entry: Dictionary in _coin_pool:
-		if not bool(entry["active"]):
-			continue
-		var n: Node3D = entry["node"]
-		n.position.z += dz
-		n.rotation.y += spin_step
-		var cz: float = n.position.z
-		if cz > 10.0:
-			entry["active"] = false
-			n.visible = false
-		elif absf(cz) < 0.95 and absf(n.position.x - px) < 1.08 and absf(n.position.y - p_mid_y) < 1.25:
-			entry["active"] = false
-			n.visible = false
-			coin_collected.emit()
+	# 9. Spinning 3D Stylized Coins (ONE MultiMeshInstance3D Draw Call!)
+	if is_instance_valid(_coin_mmi) and _coin_mmi.multimesh != null:
+		var mm: MultiMesh = _coin_mmi.multimesh
+		var spin_step: float = delta * 4.5
+		var p_mid_y: float = py + 0.90
+		for ci: int in range(COIN_POOL_SIZE):
+			if _coin_active[ci] == 0:
+				continue
+			var cpos: Vector3 = _coin_pos[ci]
+			cpos.z += dz
+			var crot: float = _coin_rot[ci] + spin_step
+			if cpos.z > 10.0:
+				_coin_active[ci] = 0
+				mm.set_instance_transform(ci, _hidden_xf)
+			elif absf(cpos.z) < 0.95 and absf(cpos.x - px) < 1.08 and absf(cpos.y - p_mid_y) < 1.25:
+				_coin_active[ci] = 0
+				mm.set_instance_transform(ci, _hidden_xf)
+				coin_collected.emit()
+			else:
+				_coin_pos[ci] = cpos
+				_coin_rot[ci] = crot
+				mm.set_instance_transform(ci, Transform3D(Basis(Vector3.UP, crot), cpos) * _coin_mesh_xf)
 
 	if hit_detected:
 		obstacle_hit.emit()

@@ -12,6 +12,7 @@ QualityManager="*res://scripts/quality_manager.gd"
 AssetManager="*res://scripts/asset_manager.gd"
 LODManager="*res://scripts/lod_manager.gd"
 PerformanceManager="*res://scripts/performance_manager.gd"
+AudioManager="*res://scripts/audio_manager.gd"
 
 [display]
 window/size/viewport_width=720
@@ -24,10 +25,13 @@ window/vsync/vsync_mode=1
 [input_devices]
 pointing/emulate_touch_from_mouse=true
 
+[physics]
+common/physics_ticks_per_second=30
+
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
-textures/default_filters/anisotropic_filtering_level=2
+textures/default_filters/anisotropic_filtering_level=1
 anti_aliasing/quality/msaa_3d=0
-scaling_3d/scale=0.82
+scaling_3d/scale=0.75

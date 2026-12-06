@@ -619,7 +619,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_DOWN, KEY_S: request_slide()
 
 func move_lane(dir: int) -> void:
-	current_lane = clampi(current_lane + dir, -1, 1)
+	var next_lane: int = clampi(current_lane + dir, -1, 1)
+	if next_lane != current_lane:
+		current_lane = next_lane
+		AudioManager.play_swipe()
 
 func request_jump() -> void:
 	jump_buffer_timer = INPUT_BUFFER_TIME
@@ -631,6 +634,7 @@ func request_slide() -> void:
 	slide_timer = SLIDE_DURATION
 	_set_collider_slide(true)
 	_spawn_dust_burst(3)
+	AudioManager.play_slide()
 
 func _init_dust_pool() -> void:
 	_dust_nodes.clear()
@@ -715,6 +719,7 @@ func _process(delta: float) -> void:
 			slide_timer = 0.0
 			_set_collider_slide(false)
 			_spawn_dust_burst(2)
+			AudioManager.play_jump()
 
 	if is_sliding:
 		slide_timer -= dt

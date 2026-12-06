@@ -135,39 +135,39 @@ def get_optimization_plan(name_lower: str, info: dict):
             return {"target_tris": 1000, "max_tex": 512, "keep_rig": False}
         return None
 
-    # 5. Foreground Close-Up Obstacles (Tree Arch, Twisted Tree, Torii Gate): crisp 4.5K-5K tris + 1K HD texture!
+    # 5. Foreground Close-Up Obstacles (Tree Arch, Twisted Tree, Torii Gate): crisp 3.5K-5K tris + 1K HD texture!
     if "tori" in name_lower or "torii" in name_lower or "japanese" in name_lower:
         if info["tris"] > 5800:
             return {"target_tris": 5000, "max_tex": 1024, "keep_rig": False}
         return None
     if "tree arch" in name_lower or "tree_arch" in name_lower or "twisted" in name_lower:
-        if info["tris"] > 5500:
-            return {"target_tris": 4500, "max_tex": 1024, "keep_rig": False}
+        if info["tris"] > 4500:
+            return {"target_tris": 3500, "max_tex": 1024, "keep_rig": False}
         return None
 
-    # 6. Hero Demon Temple Gate: gentle reduction 20.7K -> 10,000 tris, keep 1K HD texture!
+    # 6. Hero Demon Temple Gate: gentle reduction 20.7K -> 8,500 tris, keep 1K HD texture!
     if "tripo demo" in name_lower or "gate" in name_lower:
-        if info["tris"] > 12000:
-            return {"target_tris": 10000, "max_tex": 1024, "keep_rig": False}
+        if info["tris"] > 10000:
+            return {"target_tris": 8500, "max_tex": 1024, "keep_rig": False}
         return None
 
     # 7. Any other rigged/animated model: leave untouched so animations stay 100% intact
     if info["skins"] > 0 or info["anims"] > 0:
         return None
 
-    # 8. Grand Hindu Mandir Landmark: crisp 6,000 tris + 1K HD textures so deities look sharp!
+    # 8. Grand Hindu Mandir Landmark: crisp 4,500 tris + 1K HD textures so deities look razor-sharp!
     if "deities" in name_lower or "hindu" in name_lower or "mandir" in name_lower:
-        return {"target_tris": 6000, "max_tex": 1024, "keep_rig": False}
+        return {"target_tris": 4500, "max_tex": 1024, "keep_rig": False}
 
-    # 9. Static Background Scenery: mobile AAA budget (1.8K - 4.5K tris + crisp 512px textures)
+    # 9. Static Background Scenery: mobile AAA budget (1.5K - 3.0K tris + crisp 512px textures)
     if "rock" in name_lower:
-        return {"target_tris": 1800, "max_tex": 512, "keep_rig": False}
+        return {"target_tris": 1500, "max_tex": 512, "keep_rig": False}
     if "bamboo" in name_lower or "bambusa" in name_lower:
-        return {"target_tris": 3000, "max_tex": 512, "keep_rig": False}
+        return {"target_tris": 2800, "max_tex": 512, "keep_rig": False}
     if "tree" in name_lower or "樱花" in name_lower or "sakura" in name_lower:
+        return {"target_tris": 3000, "max_tex": 512, "keep_rig": False}
+    if info["tris"] > 5000:
         return {"target_tris": 3500, "max_tex": 512, "keep_rig": False}
-    if info["tris"] > 6000:
-        return {"target_tris": 4500, "max_tex": 512, "keep_rig": False}
     return None
 
 

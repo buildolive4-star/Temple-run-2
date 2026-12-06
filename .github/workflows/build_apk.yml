@@ -39,6 +39,7 @@ jobs:
                       f.unlink()
           '
           python3 tools/bake_temple_textures.py
+          python3 tools/bake_game_audio.py
           sudo apt-get update -qq
           sudo apt-get install -y -qq blender
           python3 tools/optimize_scenery_ci.py
