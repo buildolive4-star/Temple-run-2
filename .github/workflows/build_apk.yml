@@ -64,13 +64,8 @@ jobs:
               touch "$d/.gdignore"
             fi
           done
-          # If optimized mobile GLB exists, exclude raw heavy original Asset/ from APK so phone RAM never hangs
-          if [ -f "processed/models/male_explorer.glb" ] && [ -s "processed/models/male_explorer.glb" ]; then
-            echo "Using optimized processed/models/male_explorer.glb inside APK (original preserved in GitHub)."
-            touch "Asset/.gdignore"
-          else
-            echo "Using Asset/Male modell.glb directly inside APK."
-          fi
+          echo "Bundling all root & Asset 3D models (Explorer, Temple Gate, Ancient Tree) at full quality:"
+          ls -lh *.glb Asset/*.glb processed/models/*.glb 2>/dev/null || true
 
       - name: Download Godot 4.3 & Android Export Templates
         run: |

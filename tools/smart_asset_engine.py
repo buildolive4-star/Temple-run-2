@@ -37,9 +37,9 @@ def load_config() -> dict:
 def pick_budget(name: str, cfg: dict) -> int:
     low = name.lower()
     budgets = cfg.get("category_triangle_budgets", {})
-    if low.startswith("tree_"):
+    if low.startswith("tree_") or "tree" in low:
         return int(budgets.get("tree", 100000))
-    if low.startswith("bldg_"):
+    if low.startswith("bldg_") or "gate" in low or "tripo demo" in low or "arch" in low:
         return int(budgets.get("building", 100000))
     if low.startswith("veh_"):
         return int(budgets.get("vehicle", 80000))
@@ -52,6 +52,10 @@ def clean_stem(name: str) -> str:
     stem = Path(name).stem.lower().replace(" ", "_")
     if "male" in stem and ("modell" in stem or "explorer" in stem):
         return "male_explorer"
+    if "tripo_demo" in stem or "gate" in stem:
+        return "tripo_demo_model"
+    if "tree" in stem:
+        return "ancient_tree"
     return stem
 
 

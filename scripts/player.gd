@@ -83,6 +83,28 @@ func _ready() -> void:
 	_build_fallback_explorer()
 	call_deferred("_load_explorer_model")
 
+const ENV_MODEL_KEYWORDS: Array[String] = [
+	"tree",
+	"gate",
+	"arch",
+	"tripo demo",
+	"tripo_demo",
+	"bldg",
+	"rock",
+	"prop",
+	"temple",
+	"pillar",
+	"wall",
+	"bush",
+	"foliage"
+]
+
+func _is_environment_model(file_name_lower: String) -> bool:
+	for kw: String in ENV_MODEL_KEYWORDS:
+		if file_name_lower.contains(kw):
+			return true
+	return false
+
 func _collect_candidate_paths() -> Array[String]:
 	var paths: Array[String] = []
 	for p: String in MODEL_CANDIDATES:
@@ -96,7 +118,7 @@ func _collect_candidate_paths() -> Array[String]:
 		while fname != "":
 			if not dir.current_is_dir():
 				var low: String = fname.to_lower()
-				if low.ends_with(".glb") or low.ends_with(".gltf"):
+				if (low.ends_with(".glb") or low.ends_with(".gltf")) and not _is_environment_model(low):
 					var full: String = (folder + fname) if folder.ends_with("/") else (folder + "/" + fname)
 					if not paths.has(full):
 						paths.append(full)

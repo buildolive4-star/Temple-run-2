@@ -32,16 +32,24 @@ func _setup_environment_and_lights() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.14, 0.34, 0.62)
-	sky_mat.sky_horizon_color = Color(0.95, 0.66, 0.36)
-	sky_mat.ground_bottom_color = Color(0.14, 0.12, 0.10)
-	sky_mat.ground_horizon_color = Color(0.55, 0.42, 0.28)
+	sky_mat.sky_top_color = Color(0.16, 0.42, 0.68)
+	sky_mat.sky_horizon_color = Color(0.95, 0.72, 0.44)
+	sky_mat.ground_bottom_color = Color(0.11, 0.16, 0.10)
+	sky_mat.ground_horizon_color = Color(0.56, 0.46, 0.30)
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.95, 0.90, 0.82)
-	env.ambient_light_energy = 0.8
-	env.fog_enabled = false
+	env.ambient_light_color = Color(0.92, 0.88, 0.80)
+	env.ambient_light_energy = 0.72
+	# Lightweight GLES3 depth fog blends distant trees & temple horizon smoothly with zero pop-in
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color(0.84, 0.66, 0.44)
+	env.fog_light_energy = 0.85
+	env.fog_depth_curve = 1.25
+	env.fog_depth_begin = 58.0
+	env.fog_depth_end = 140.0
+	env.fog_sky_affect = 0.22
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -49,17 +57,25 @@ func _setup_environment_and_lights() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.add_to_group("sun_lights")
-	sun.light_color = Color(1.0, 0.94, 0.82)
-	sun.light_energy = 1.45
+	sun.light_color = Color(1.0, 0.92, 0.78)
+	sun.light_energy = 1.50
 	sun.shadow_enabled = false
-	sun.rotation_degrees = Vector3(-42.0, -32.0, 0.0)
+	sun.rotation_degrees = Vector3(-40.0, -34.0, 0.0)
 	add_child(sun)
+
+	# Subtle cool jungle rim/fill light (no shadows) to accentuate carved stone relief & 3D model depth
+	var fill := DirectionalLight3D.new()
+	fill.light_color = Color(0.62, 0.80, 0.92)
+	fill.light_energy = 0.38
+	fill.shadow_enabled = false
+	fill.rotation_degrees = Vector3(-24.0, 142.0, 0.0)
+	add_child(fill)
 
 func _setup_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 65.0
 	camera.near = 0.2
-	camera.far = 180.0
+	camera.far = 158.0
 	camera.position = Vector3(0.0, 4.2, 6.8)
 	add_child(camera)
 	camera.current = true
