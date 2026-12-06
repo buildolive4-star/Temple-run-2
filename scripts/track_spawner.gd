@@ -12,8 +12,12 @@ const GATE_COUNT: int = 2
 const GATE_SPACING: float = 100.0
 const GATE_TARGET_WIDTH: float = 20.5
 
+const HURDLE_POOL_SIZE: int = 6
+const ARCH_POOL_SIZE: int = 6
+const MONOLITH_POOL_SIZE: int = 5
 const CRYSTAL_POOL_SIZE: int = 3
 const FALLEN_TREE_POOL_SIZE: int = 2
+const COIN_POOL_SIZE: int = 32
 
 const SEARCH_FOLDERS: Array[String] = [
 	"res://",
@@ -25,13 +29,16 @@ const SEARCH_FOLDERS: Array[String] = [
 var segments: Array[Node3D] = []
 var segment_scenery_holders: Array[Node3D] = []
 var scenery_meshes: Array[MeshInstance3D] = []
-var obstacles: Array[Area3D] = []
-var coins: Array[Area3D] = []
+var mandir_meshes: Array[MeshInstance3D] = []
 var gates: Array[Node3D] = []
 
-# Pre-warmed pooled 3D special obstacles (ZERO runtime GLB instantiation!)
+# 100% pre-allocated ZERO-GC runtime pools (NO Area3D, NO new(), NO queue_free() during gameplay!)
+var _hurdle_pool: Array[Dictionary] = []
+var _arch_pool: Array[Dictionary] = []
+var _monolith_pool: Array[Dictionary] = []
 var _crystal_pool: Array[Dictionary] = []
 var _fallen_tree_pool: Array[Dictionary] = []
+var _coin_pool: Array[Dictionary] = []
 
 # Cached Ancient Tree mesh data reused for Fallen Tree Obstacle (0 extra VRAM!)
 var _ancient_tree_meshes: Array[Dictionary] = []
@@ -60,7 +67,7 @@ var mat_flame: StandardMaterial3D
 var mat_pink_glow: StandardMaterial3D
 var mat_tree_warn: StandardMaterial3D
 
-# Shared reusable meshes & collision shapes
+# Shared reusable meshes
 var mesh_road: BoxMesh
 var mesh_curb_base: BoxMesh
 var mesh_curb_cap: BoxMesh
@@ -72,6 +79,7 @@ var mesh_pillar_shaft: BoxMesh
 var mesh_pillar_cap: BoxMesh
 var mesh_brazier_bowl: CylinderMesh
 var mesh_flame_orb: SphereMesh
+var mesh_mandir_plinth: BoxMesh
 
 var mesh_hurdle_body: BoxMesh
 var mesh_hurdle_glow: BoxMesh
@@ -86,13 +94,6 @@ var mesh_coin: CylinderMesh
 var mesh_crystal_ring: CylinderMesh
 var mesh_tree_warn_bar: BoxMesh
 
-var shape_hurdle: BoxShape3D
-var shape_arch: BoxShape3D
-var shape_monolith: BoxShape3D
-var shape_crystal: BoxShape3D
-var shape_fallen_tree: BoxShape3D
-var shape_coin: SphereShape3D
-
 var _rng := RandomNumberGenerator.new()
 var _spawned_index: int = 0
 var _anim_time: float = 0.0
@@ -101,19 +102,24 @@ func _ready() -> void:
 	_rng.randomize()
 	_create_materials()
 	_create_shared_meshes()
-	_create_physics_floor()
 	_build_track_pool()
+	_build_basic_obstacle_pools()
+	_build_coin_pool()
 	set_quality_mode(1)
 
 func set_quality_mode(mode: int) -> void:
 	quality_mode = clampi(mode, 0, 2)
 	match quality_mode:
-		0: _scenery_vis_range = 78.0
-		1: _scenery_vis_range = 104.0
-		_: _scenery_vis_range = 132.0
+		0: _scenery_vis_range = 82.0
+		1: _scenery_vis_range = 108.0
+		_: _scenery_vis_range = 136.0
 	for mi: MeshInstance3D in scenery_meshes:
 		if is_instance_valid(mi):
 			mi.visibility_range_end = _scenery_vis_range
+	var mandir_range: float = maxf(_scenery_vis_range, 134.0)
+	for mi: MeshInstance3D in mandir_meshes:
+		if is_instance_valid(mi):
+			mi.visibility_range_end = mandir_range
 
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
@@ -121,7 +127,7 @@ func _process(delta: float) -> void:
 
 	if _load_step < TOTAL_LOAD_STEPS:
 		_load_timer += dt
-		if _load_timer >= 0.06:
+		if _load_timer >= 0.05:
 			_load_timer = 0.0
 			_run_next_load_step()
 
@@ -133,60 +139,42 @@ func _run_next_load_step() -> void:
 			_setup_temple_gates()
 			environment_progress.emit(1, TOTAL_LOAD_STEPS, "Temple Gate")
 		1:
-			_setup_ancient_trees_and_fallen_pool()
-			environment_progress.emit(2, TOTAL_LOAD_STEPS, "Ancient Trees")
+			_setup_hindu_mandir_landmarks()
+			environment_progress.emit(2, TOTAL_LOAD_STEPS, "Hindu Mandir")
 		2:
-			_setup_pink_crystal_pool()
-			environment_progress.emit(3, TOTAL_LOAD_STEPS, "Rigged Pink Crystals")
+			_setup_ancient_trees_and_fallen_pool()
+			environment_progress.emit(3, TOTAL_LOAD_STEPS, "Ancient Trees")
 		3:
+			_setup_pink_crystal_pool()
+			environment_progress.emit(4, TOTAL_LOAD_STEPS, "Rigged Pink Crystals")
+		4:
 			_attach_scenery_to_segments(
 				["res://as01_bambusa_golden_bamboo (1)-reduced.glb", "res://processed/models/golden_bamboo.glb"],
 				["bamboo", "bambusa"],
 				[],
-				[1, 2, 5, 6],
-				7.6, 7.2, 9.6, -0.25, 0.88, 1.16, false, 1
+				[2, 4],
+				7.8, 8.0, 10.6, -0.25, 0.90, 1.15, false, 1
 			)
-			environment_progress.emit(4, TOTAL_LOAD_STEPS, "Golden Bamboo")
-		4:
+			environment_progress.emit(5, TOTAL_LOAD_STEPS, "Golden Bamboo")
+		5:
 			_attach_scenery_to_segments(
 				["res://rock pile 3d model.glb", "res://processed/models/rock_pile.glb"],
 				["rock pile", "rock"],
 				[],
-				[0, 1, 4, 5],
-				2.35, 6.4, 9.8, -0.28, 0.84, 1.24, false, 1
+				[0, 2, 6],
+				2.35, 6.8, 9.2, -0.28, 0.86, 1.20, false, 1
 			)
-			environment_progress.emit(5, TOTAL_LOAD_STEPS, "Temple Rocks")
-		5:
-			_attach_scenery_to_segments(
-				["res://hindu temple deities 3d model-reduced.glb", "res://processed/models/hindu_deities.glb"],
-				["deities", "hindu"],
-				[],
-				[2, 6],
-				5.4, 7.0, 7.2, 0.0, 0.96, 1.04, true, 1
-			)
-			environment_progress.emit(6, TOTAL_LOAD_STEPS, "Temple Deities")
+			environment_progress.emit(6, TOTAL_LOAD_STEPS, "Temple Rocks")
 		6:
 			_attach_scenery_to_segments(
 				["res://樱花树3d模型-reduced.glb", "res://processed/models/sakura_tree.glb"],
 				["樱花", "sakura", "cherry"],
 				[],
 				[3],
-				9.5, 9.4, 12.2, -0.35, 0.92, 1.15, false, 1
+				9.6, 10.2, 13.0, -0.35, 0.92, 1.14, false, 1
 			)
 			environment_progress.emit(7, TOTAL_LOAD_STEPS, "Temple World Ready")
 	_load_step += 1
-
-func _create_physics_floor() -> void:
-	var floor_body := StaticBody3D.new()
-	floor_body.collision_layer = 1
-	floor_body.collision_mask = 0
-	var col := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(12.0, 1.0, 240.0)
-	col.shape = shape
-	col.position = Vector3(0.0, -0.5, -80.0)
-	floor_body.add_child(col)
-	add_child(floor_body)
 
 func _load_tex_safe(path: String) -> Texture2D:
 	if ResourceLoader.exists(path):
@@ -322,6 +310,9 @@ func _create_shared_meshes() -> void:
 	mesh_flame_orb.radial_segments = 8
 	mesh_flame_orb.rings = 5
 
+	mesh_mandir_plinth = BoxMesh.new()
+	mesh_mandir_plinth.size = Vector3(7.0, 0.95, 7.0)
+
 	mesh_hurdle_body = BoxMesh.new()
 	mesh_hurdle_body.size = Vector3(2.10, 0.70, 0.56)
 
@@ -366,24 +357,6 @@ func _create_shared_meshes() -> void:
 	mesh_tree_warn_bar = BoxMesh.new()
 	mesh_tree_warn_bar.size = Vector3(2.25, 0.04, 0.70)
 
-	shape_hurdle = BoxShape3D.new()
-	shape_hurdle.size = Vector3(1.68, 0.74, 0.46)
-
-	shape_arch = BoxShape3D.new()
-	shape_arch.size = Vector3(1.92, 1.05, 0.56)
-
-	shape_monolith = BoxShape3D.new()
-	shape_monolith.size = Vector3(1.52, 2.50, 0.78)
-
-	shape_crystal = BoxShape3D.new()
-	shape_crystal.size = Vector3(1.42, 2.20, 0.80)
-
-	shape_fallen_tree = BoxShape3D.new()
-	shape_fallen_tree.size = Vector3(1.85, 0.68, 0.52)
-
-	shape_coin = SphereShape3D.new()
-	shape_coin.radius = 0.72
-
 func _make_mesh(mesh_res: Mesh, mat: Material, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh_res
@@ -414,6 +387,7 @@ func _create_temple_segment(seg_index: int) -> Node3D:
 			Vector3(0.0, 0.0, side * 3.5)
 		))
 
+		# Pillars ONLY on even segments (0, 2, 4, 6) so odd Shrine segments (1, 5) stay 100% open & unobstructed!
 		if seg_index % 2 == 0:
 			var px: float = side * 5.45
 			root.add_child(_make_mesh(mesh_pillar_base, mat_dark_stone, Vector3(px, 0.38, 0.0)))
@@ -437,6 +411,51 @@ func _create_temple_segment(seg_index: int) -> Node3D:
 	root.add_child(holder)
 	segment_scenery_holders.append(holder)
 	return root
+
+# ---------------------------------------------------------------------------
+# ZERO-ALLOCATION PRE-WARMED OBSTACLE & COIN POOLS
+# ---------------------------------------------------------------------------
+func _build_basic_obstacle_pools() -> void:
+	for i: int in range(HURDLE_POOL_SIZE):
+		var n := Node3D.new()
+		n.visible = false
+		n.position = Vector3(0.0, -40.0, 40.0)
+		n.add_child(_make_mesh(mesh_hurdle_body, mat_danger, Vector3(0.0, 0.40, 0.0)))
+		n.add_child(_make_mesh(mesh_hurdle_glow, mat_ember, Vector3(0.0, 0.72, 0.0)))
+		n.add_child(_make_mesh(mesh_hurdle_cap, mat_dark_stone, Vector3(-1.00, 0.44, 0.0)))
+		n.add_child(_make_mesh(mesh_hurdle_cap, mat_dark_stone, Vector3(1.00, 0.44, 0.0)))
+		add_child(n)
+		_hurdle_pool.append({"node": n, "active": false})
+
+	for i: int in range(ARCH_POOL_SIZE):
+		var n := Node3D.new()
+		n.visible = false
+		n.position = Vector3(0.0, -40.0, 40.0)
+		n.add_child(_make_mesh(mesh_arch_beam, mat_wood_beam, Vector3(0.0, 1.88, 0.0)))
+		n.add_child(_make_mesh(mesh_arch_trim, mat_ember, Vector3(0.0, 1.42, 0.0)))
+		n.add_child(_make_mesh(mesh_arch_post, mat_carved_trim, Vector3(-1.10, 1.30, 0.0)))
+		n.add_child(_make_mesh(mesh_arch_post, mat_carved_trim, Vector3(1.10, 1.30, 0.0)))
+		add_child(n)
+		_arch_pool.append({"node": n, "active": false})
+
+	for i: int in range(MONOLITH_POOL_SIZE):
+		var n := Node3D.new()
+		n.visible = false
+		n.position = Vector3(0.0, -40.0, 40.0)
+		n.add_child(_make_mesh(mesh_monolith_body, mat_dark_stone, Vector3(0.0, 1.40, 0.0)))
+		n.add_child(_make_mesh(mesh_monolith_core, mat_ember, Vector3(0.0, 1.40, 0.0)))
+		n.add_child(_make_mesh(mesh_monolith_cap, mat_carved_trim, Vector3(0.0, 2.84, 0.0)))
+		add_child(n)
+		_monolith_pool.append({"node": n, "active": false})
+
+func _build_coin_pool() -> void:
+	for i: int in range(COIN_POOL_SIZE):
+		var n := Node3D.new()
+		n.visible = false
+		n.position = Vector3(0.0, -40.0, 40.0)
+		n.add_child(_make_mesh(mesh_coin, mat_gold_coin, Vector3.ZERO, Vector3(90.0, 0.0, 0.0)))
+		add_child(n)
+		_coin_pool.append({"node": n, "active": false})
 
 func _find_asset_path(candidates: Array[String], keywords: Array[String], exclude_keywords: Array[String] = []) -> String:
 	for p: String in candidates:
@@ -598,7 +617,7 @@ func _setup_temple_gates() -> void:
 					root3d.position = Vector3(-c.x * s, -aabb.position.y * s - 0.18, -c.z * s)
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 132.0
+						m.visibility_range_end = 136.0
 					align_pivot.add_child(root3d)
 					gate_holder.add_child(align_pivot)
 				else:
@@ -609,7 +628,7 @@ func _setup_temple_gates() -> void:
 		else:
 			_build_fallback_gate(gate_holder)
 
-		gate_holder.position = Vector3(0.0, 0.0, -38.0 - float(i) * GATE_SPACING)
+		gate_holder.position = Vector3(0.0, 0.0, -40.0 - float(i) * GATE_SPACING)
 		add_child(gate_holder)
 		gates.append(gate_holder)
 
@@ -623,7 +642,49 @@ func _build_fallback_gate(holder: Node3D) -> void:
 	holder.add_child(_make_mesh(lintel, mat_dark_stone, Vector3(0.0, 9.8, 0.0)))
 
 # ---------------------------------------------------------------------------
-# 2. ZERO-LAG SEGMENT-ATTACHED SCENERY (ZERO per-frame matrix uploads!)
+# 2. GRAND HINDU MANDIR LANDMARKS (11.5m Tall, Open Shrine Clearings [1, 5]!)
+# ---------------------------------------------------------------------------
+func _setup_hindu_mandir_landmarks() -> void:
+	var mandir_path: String = _find_asset_path(
+		["res://hindu temple deities 3d model-reduced.glb", "res://processed/models/hindu_deities.glb"],
+		["hindu", "deities", "mandir"]
+	)
+	if mandir_path == "":
+		return
+	var mesh_set: Array[Dictionary] = _extract_normalized_meshes(mandir_path, 10.2)
+	if mesh_set.is_empty():
+		return
+
+	var vis_end: float = maxf(_scenery_vis_range, 134.0)
+	# Dedicated open Shrine Segments [1, 5] (z = -23m right in view on Home screen, & z = -103m!)
+	for seg_idx: int in [1, 5]:
+		if seg_idx < 0 or seg_idx >= segment_scenery_holders.size():
+			continue
+		var holder: Node3D = segment_scenery_holders[seg_idx]
+		for side: float in [-1.0, 1.0]:
+			var shrine := Node3D.new()
+			shrine.position = Vector3(side * 9.5, 0.30, -3.0)
+			# Angle 32 degrees inward toward the runner & camera so carved facade is clearly visible!
+			shrine.rotation_degrees.y = 32.0 if side < 0.0 else -32.0
+
+			# Carved sacred stone plinth raising the Mandir above the grass
+			shrine.add_child(_make_mesh(mesh_mandir_plinth, mat_carved_trim, Vector3(0.0, -0.35, 0.0)))
+
+			for md: Dictionary in mesh_set:
+				var mi := MeshInstance3D.new()
+				mi.mesh = md["mesh"]
+				if md["mat"] != null:
+					mi.material_override = md["mat"]
+				mi.transform = md["local_xf"]
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visibility_range_end = vis_end
+				shrine.add_child(mi)
+				mandir_meshes.append(mi)
+
+			holder.add_child(shrine)
+
+# ---------------------------------------------------------------------------
+# 3. ZERO-LAG SEGMENT-ATTACHED SCENERY (ZERO per-frame matrix uploads!)
 # ---------------------------------------------------------------------------
 func _attach_mesh_set_to_segments(
 	mesh_set: Array[Dictionary],
@@ -645,7 +706,7 @@ func _attach_mesh_set_to_segments(
 		for side: float in [-1.0, 1.0]:
 			for k: int in range(per_side):
 				var prop_root := Node3D.new()
-				var z_off: float = _rng.randf_range(-6.5, 6.5) if per_side == 1 else (-4.8 + float(k) * 9.6)
+				var z_off: float = _rng.randf_range(-6.0, 6.0) if per_side == 1 else (-4.8 + float(k) * 9.6)
 				prop_root.position = Vector3(side * _rng.randf_range(min_x, max_x), base_y, z_off)
 				var sc: float = _rng.randf_range(min_scale, max_scale)
 				prop_root.scale = Vector3(sc, sc, sc)
@@ -690,17 +751,14 @@ func _setup_ancient_trees_and_fallen_pool() -> void:
 	)
 	_ancient_tree_meshes = _extract_normalized_meshes(tree_path, 10.5)
 	if not _ancient_tree_meshes.is_empty():
-		_attach_mesh_set_to_segments(_ancient_tree_meshes, [0, 3, 4], 8.6, 12.2, -0.35, 0.88, 1.18, false, 1)
+		_attach_mesh_set_to_segments(_ancient_tree_meshes, [0, 3, 6], 9.8, 12.8, -0.35, 0.90, 1.16, false, 1)
 	_build_fallen_tree_obstacle_pool()
 
 func _build_fallen_tree_obstacle_pool() -> void:
 	for i: int in range(FALLEN_TREE_POOL_SIZE):
-		var area := Area3D.new()
-		area.collision_layer = 4
-		area.collision_mask = 2
-		area.visible = false
-		area.monitoring = false
-		area.position = Vector3(0.0, -40.0, 40.0)
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
 
 		var visual := Node3D.new()
 		if not _ancient_tree_meshes.is_empty():
@@ -723,27 +781,17 @@ func _build_fallen_tree_obstacle_pool() -> void:
 			log_mesh.height = 2.6
 			visual.add_child(_make_mesh(log_mesh, mat_wood_beam, Vector3(0.0, 0.42, 0.0), Vector3(0.0, 0.0, 90.0)))
 
-		area.add_child(_make_mesh(mesh_tree_warn_bar, mat_tree_warn, Vector3(0.0, 0.03, 0.0)))
-		area.add_child(visual)
-
-		var col := CollisionShape3D.new()
-		col.shape = shape_fallen_tree
-		col.position = Vector3(0.0, 0.40, 0.0)
-		area.add_child(col)
-
-		area.body_entered.connect(func(_body: Node3D) -> void:
-			if area.monitoring:
-				obstacle_hit.emit()
-		)
-		add_child(area)
+		root.add_child(_make_mesh(mesh_tree_warn_bar, mat_tree_warn, Vector3(0.0, 0.03, 0.0)))
+		root.add_child(visual)
+		add_child(root)
 		_fallen_tree_pool.append({
-			"area": area,
+			"node": root,
 			"visual": visual,
 			"active": false
 		})
 
 # ---------------------------------------------------------------------------
-# 3. RIGGED PINK CRYSTAL OBSTACLE POOL (Animated Skeleton3D, Zero Allocations!)
+# 4. RIGGED PINK CRYSTAL OBSTACLE POOL (Animated Skeleton3D, Zero Allocations!)
 # ---------------------------------------------------------------------------
 func _setup_pink_crystal_pool() -> void:
 	var crystal_path: String = _find_asset_path(
@@ -757,12 +805,9 @@ func _setup_pink_crystal_pool() -> void:
 			packed_crystal = res as PackedScene
 
 	for i: int in range(CRYSTAL_POOL_SIZE):
-		var area := Area3D.new()
-		area.collision_layer = 4
-		area.collision_mask = 2
-		area.visible = false
-		area.monitoring = false
-		area.position = Vector3(0.0, -40.0, 40.0)
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
 
 		var pivot := Node3D.new()
 		var skel: Skeleton3D = null
@@ -817,21 +862,11 @@ func _setup_pink_crystal_pool() -> void:
 		else:
 			_build_fallback_pink_crystal(pivot)
 
-		area.add_child(_make_mesh(mesh_crystal_ring, mat_pink_glow, Vector3(0.0, 0.03, 0.0)))
-		area.add_child(pivot)
-
-		var col := CollisionShape3D.new()
-		col.shape = shape_crystal
-		col.position = Vector3(0.0, 1.10, 0.0)
-		area.add_child(col)
-
-		area.body_entered.connect(func(_body: Node3D) -> void:
-			if area.monitoring:
-				obstacle_hit.emit()
-		)
-		add_child(area)
+		root.add_child(_make_mesh(mesh_crystal_ring, mat_pink_glow, Vector3(0.0, 0.03, 0.0)))
+		root.add_child(pivot)
+		add_child(root)
 		_crystal_pool.append({
-			"area": area,
+			"node": root,
 			"pivot": pivot,
 			"skeleton": skel,
 			"bones": bone_data,
@@ -852,8 +887,8 @@ func _animate_active_crystals(t: float) -> void:
 	for entry: Dictionary in _crystal_pool:
 		if not bool(entry["active"]):
 			continue
-		var area: Area3D = entry["area"]
-		if not is_instance_valid(area) or area.position.z < -78.0 or area.position.z > 10.0:
+		var n: Node3D = entry["node"]
+		if not is_instance_valid(n) or n.position.z < -58.0 or n.position.z > 8.0:
 			continue
 		var ph: float = float(entry["phase"])
 		var pivot: Node3D = entry["pivot"]
@@ -879,34 +914,23 @@ func _animate_active_crystals(t: float) -> void:
 						skel.set_bone_pose_rotation(bi, (rest_q * q_delta).normalized())
 
 # ---------------------------------------------------------------------------
-# 4. TRACK RESET, FAIR OBSTACLES & ZERO-LAG SCROLLING
+# 5. TRACK RESET, POOLED ACTIVATION & ZERO-ALLOCATION SCROLLING + COLLISIONS
 # ---------------------------------------------------------------------------
+func _deactivate_pool(pool: Array[Dictionary]) -> void:
+	for entry: Dictionary in pool:
+		entry["active"] = false
+		var n: Node3D = entry["node"]
+		if is_instance_valid(n):
+			n.visible = false
+			n.position = Vector3(0.0, -40.0, 40.0)
+
 func reset_track() -> void:
-	for o: Area3D in obstacles:
-		if is_instance_valid(o):
-			o.queue_free()
-	obstacles.clear()
-
-	for c: Area3D in coins:
-		if is_instance_valid(c):
-			c.queue_free()
-	coins.clear()
-
-	for entry: Dictionary in _crystal_pool:
-		entry["active"] = false
-		var a: Area3D = entry["area"]
-		if is_instance_valid(a):
-			a.visible = false
-			a.set_deferred("monitoring", false)
-			a.position = Vector3(0.0, -40.0, 40.0)
-
-	for entry: Dictionary in _fallen_tree_pool:
-		entry["active"] = false
-		var a: Area3D = entry["area"]
-		if is_instance_valid(a):
-			a.visible = false
-			a.set_deferred("monitoring", false)
-			a.position = Vector3(0.0, -40.0, 40.0)
+	_deactivate_pool(_hurdle_pool)
+	_deactivate_pool(_arch_pool)
+	_deactivate_pool(_monolith_pool)
+	_deactivate_pool(_crystal_pool)
+	_deactivate_pool(_fallen_tree_pool)
+	_deactivate_pool(_coin_pool)
 
 	_spawned_index = 0
 	for i: int in range(segments.size()):
@@ -917,16 +941,25 @@ func reset_track() -> void:
 
 	for gi: int in range(gates.size()):
 		if is_instance_valid(gates[gi]):
-			gates[gi].position = Vector3(0.0, 0.0, -38.0 - float(gi) * GATE_SPACING)
+			gates[gi].position = Vector3(0.0, 0.0, -40.0 - float(gi) * GATE_SPACING)
+
+func _try_activate_basic_pool(pool: Array[Dictionary], lane: int, z_pos: float) -> bool:
+	for entry: Dictionary in pool:
+		if not bool(entry["active"]):
+			entry["active"] = true
+			var n: Node3D = entry["node"]
+			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
+			n.visible = true
+			return true
+	return false
 
 func _try_activate_crystal_obstacle(lane: int, z_pos: float) -> bool:
 	for entry: Dictionary in _crystal_pool:
 		if not bool(entry["active"]):
 			entry["active"] = true
-			var a: Area3D = entry["area"]
-			a.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
-			a.visible = true
-			a.monitoring = true
+			var n: Node3D = entry["node"]
+			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
+			n.visible = true
 			return true
 	return false
 
@@ -934,20 +967,35 @@ func _try_activate_fallen_tree_obstacle(lane: int, z_pos: float) -> bool:
 	for entry: Dictionary in _fallen_tree_pool:
 		if not bool(entry["active"]):
 			entry["active"] = true
-			var a: Area3D = entry["area"]
+			var n: Node3D = entry["node"]
 			var visual: Node3D = entry["visual"]
 			var side_sign: float = -1.0 if lane <= 0 else 1.0
-			a.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
+			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
 			if not _ancient_tree_meshes.is_empty():
 				visual.position = Vector3(side_sign * 2.15, 0.35, 0.0)
 				visual.rotation_degrees = Vector3(0.0, 0.0, -side_sign * 84.0)
 			else:
 				visual.position = Vector3.ZERO
 				visual.rotation_degrees = Vector3.ZERO
-			a.visible = true
-			a.monitoring = true
+			n.visible = true
 			return true
 	return false
+
+func _activate_coin(lane: int, y_pos: float, z_pos: float) -> void:
+	for entry: Dictionary in _coin_pool:
+		if not bool(entry["active"]):
+			entry["active"] = true
+			var n: Node3D = entry["node"]
+			n.position = Vector3(float(lane) * LANE_WIDTH, y_pos, z_pos)
+			n.rotation.y = 0.0
+			n.visible = true
+			return
+
+func _spawn_basic_obstacle(lane: int, z_pos: float, kind: int) -> void:
+	match kind:
+		0: _try_activate_basic_pool(_hurdle_pool, lane, z_pos)
+		1: _try_activate_basic_pool(_arch_pool, lane, z_pos)
+		_: _try_activate_basic_pool(_monolith_pool, lane, z_pos)
 
 func _populate_segment(z_center: float) -> void:
 	_spawned_index += 1
@@ -991,67 +1039,15 @@ func _populate_segment(z_center: float) -> void:
 		var cy: float = 1.05
 		if coin_lane == blocked_lane and is_jumpable:
 			cy = 2.25 if (step == 1 or step == 2) else 1.50
-		_spawn_coin(coin_lane, cy, cz)
+		_activate_coin(coin_lane, cy, cz)
 
-func _spawn_basic_obstacle(lane: int, z_pos: float, kind: int) -> void:
-	var area := Area3D.new()
-	area.collision_layer = 4
-	area.collision_mask = 2
-	var x_pos: float = float(lane) * LANE_WIDTH
-	var col := CollisionShape3D.new()
-
-	match kind:
-		0:
-			area.position = Vector3(x_pos, 0.44, z_pos)
-			area.add_child(_make_mesh(mesh_hurdle_body, mat_danger, Vector3(0.0, -0.04, 0.0)))
-			area.add_child(_make_mesh(mesh_hurdle_glow, mat_ember, Vector3(0.0, 0.28, 0.0)))
-			area.add_child(_make_mesh(mesh_hurdle_cap, mat_dark_stone, Vector3(-1.00, 0.0, 0.0)))
-			area.add_child(_make_mesh(mesh_hurdle_cap, mat_dark_stone, Vector3(1.00, 0.0, 0.0)))
-			col.shape = shape_hurdle
-		1:
-			area.position = Vector3(x_pos, 1.88, z_pos)
-			area.add_child(_make_mesh(mesh_arch_beam, mat_wood_beam, Vector3(0.0, 0.0, 0.0)))
-			area.add_child(_make_mesh(mesh_arch_trim, mat_ember, Vector3(0.0, -0.46, 0.0)))
-			area.add_child(_make_mesh(mesh_arch_post, mat_carved_trim, Vector3(-1.10, -0.58, 0.0)))
-			area.add_child(_make_mesh(mesh_arch_post, mat_carved_trim, Vector3(1.10, -0.58, 0.0)))
-			col.shape = shape_arch
-		_:
-			area.position = Vector3(x_pos, 1.40, z_pos)
-			area.add_child(_make_mesh(mesh_monolith_body, mat_dark_stone, Vector3(0.0, 0.0, 0.0)))
-			area.add_child(_make_mesh(mesh_monolith_core, mat_ember, Vector3(0.0, 0.0, 0.0)))
-			area.add_child(_make_mesh(mesh_monolith_cap, mat_carved_trim, Vector3(0.0, 1.44, 0.0)))
-			col.shape = shape_monolith
-
-	area.add_child(col)
-	area.body_entered.connect(func(_body: Node3D) -> void: obstacle_hit.emit())
-	add_child(area)
-	obstacles.append(area)
-
-func _spawn_coin(lane: int, y_pos: float, z_pos: float) -> void:
-	var area := Area3D.new()
-	area.collision_layer = 8
-	area.collision_mask = 2
-	area.position = Vector3(float(lane) * LANE_WIDTH, y_pos, z_pos)
-
-	var coin: MeshInstance3D = _make_mesh(mesh_coin, mat_gold_coin, Vector3.ZERO, Vector3(90.0, 0.0, 0.0))
-	var col := CollisionShape3D.new()
-	col.shape = shape_coin
-
-	area.add_child(coin)
-	area.add_child(col)
-	area.body_entered.connect(func(_body: Node3D) -> void:
-		if is_instance_valid(area) and area.monitoring:
-			area.set_deferred("monitoring", false)
-			coin_collected.emit()
-			area.queue_free()
-	)
-	add_child(area)
-	coins.append(area)
-
-func advance_track(delta: float, speed: float) -> void:
+func advance_track(delta: float, speed: float, player_pos: Vector3, player_sliding: bool) -> void:
 	var dz: float = speed * delta
+	var px: float = player_pos.x
+	var py: float = player_pos.y
+	var hit_detected: bool = false
 
-	# 1. Scroll & recycle 7 segments (ALL scenery moves automatically with 7 float adds!)
+	# 1. Scroll & recycle 7 segments (ALL Mandir/Trees/Bamboo/Rocks move in 7 float adds!)
 	var min_z: float = 0.0
 	for seg: Node3D in segments:
 		seg.position.z += dz
@@ -1078,47 +1074,88 @@ func advance_track(delta: float, speed: float) -> void:
 				g.position.z = next_gz
 				farthest_gate_z = next_gz
 
-	# 3. Scroll & deactivate pooled Rigged Pink Crystals + Fallen Ancient Trees
-	for entry: Dictionary in _crystal_pool:
-		if bool(entry["active"]):
-			var a: Area3D = entry["area"]
-			a.position.z += dz
-			if a.position.z > 10.0:
-				entry["active"] = false
-				a.visible = false
-				a.monitoring = false
-				a.position = Vector3(0.0, -40.0, 40.0)
+	# 3. Scroll + ultra-fast inline collision check on pooled Hurdles (Jumpable)
+	for entry: Dictionary in _hurdle_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif not hit_detected and absf(oz) < 0.56 and absf(n.position.x - px) < 0.92 and py < 0.68:
+			hit_detected = true
 
+	# 4. Pooled Fallen Ancient Trees (Jumpable)
 	for entry: Dictionary in _fallen_tree_pool:
-		if bool(entry["active"]):
-			var a: Area3D = entry["area"]
-			a.position.z += dz
-			if a.position.z > 10.0:
-				entry["active"] = false
-				a.visible = false
-				a.monitoring = false
-				a.position = Vector3(0.0, -40.0, 40.0)
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif not hit_detected and absf(oz) < 0.56 and absf(n.position.x - px) < 0.94 and py < 0.68:
+			hit_detected = true
 
-	# 4. Scroll obstacles & spinning coins
-	var keep_obs: Array[Area3D] = []
-	for o: Area3D in obstacles:
-		if not is_instance_valid(o):
+	# 5. Pooled High Temple Arches (Slideable)
+	for entry: Dictionary in _arch_pool:
+		if not bool(entry["active"]):
 			continue
-		o.position.z += dz
-		if o.position.z > 10.0:
-			o.queue_free()
-			continue
-		keep_obs.append(o)
-	obstacles = keep_obs
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif not hit_detected and absf(oz) < 0.58 and absf(n.position.x - px) < 1.00 and (not player_sliding) and py < 1.78:
+			hit_detected = true
 
-	var keep_coins: Array[Area3D] = []
-	for c: Area3D in coins:
-		if not is_instance_valid(c):
+	# 6. Pooled Tall Monoliths (Dodgeable)
+	for entry: Dictionary in _monolith_pool:
+		if not bool(entry["active"]):
 			continue
-		c.position.z += dz
-		c.rotate_y(delta * 4.5)
-		if c.position.z > 10.0:
-			c.queue_free()
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif not hit_detected and absf(oz) < 0.62 and absf(n.position.x - px) < 0.85 and py < 2.15:
+			hit_detected = true
+
+	# 7. Pooled Rigged Animated Pink Crystals (Dodgeable)
+	for entry: Dictionary in _crystal_pool:
+		if not bool(entry["active"]):
 			continue
-		keep_coins.append(c)
-	coins = keep_coins
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif not hit_detected and absf(oz) < 0.62 and absf(n.position.x - px) < 0.85 and py < 2.15:
+			hit_detected = true
+
+	# 8. Pooled Spinning Gold Coins (Instant Pickup)
+	var spin_step: float = delta * 4.5
+	var p_mid_y: float = py + 0.90
+	for entry: Dictionary in _coin_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		n.rotation.y += spin_step
+		var cz: float = n.position.z
+		if cz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(cz) < 0.95 and absf(n.position.x - px) < 1.08 and absf(n.position.y - p_mid_y) < 1.25:
+			entry["active"] = false
+			n.visible = false
+			coin_collected.emit()
+
+	if hit_detected:
+		obstacle_hit.emit()

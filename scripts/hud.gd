@@ -45,6 +45,10 @@ var _show_fps: bool = true
 var play_score_label: Label
 var play_coin_label: Label
 var play_fps_label: Label
+var _last_score: int = -1
+var _last_dist: int = -1
+var _last_coins: int = -1
+var _last_fps: int = -1
 
 # Game Over widgets
 var gameover_heading: Label
@@ -571,6 +575,9 @@ func show_settings() -> void:
 
 func show_playing() -> void:
 	_hide_all_pages()
+	_last_score = -1
+	_last_dist = -1
+	_last_coins = -1
 	page_playing.visible = true
 	if is_instance_valid(play_fps_label) and play_fps_label.get_parent() is Control:
 		(play_fps_label.get_parent() as Control).visible = _show_fps
@@ -593,9 +600,16 @@ func show_game_over(score: int, best: int, is_new_best: bool, dist: int, run_coi
 	gameover_stats_label.text = "Score: %d  |  Best: %d\nDistance: %dm  |  Run Coins: ★ %d\nTotal Bank: ★ %d" % [score, best, dist, run_coins, total_coins]
 
 func update_score(score: int, dist: int, coins: int, _speed: float) -> void:
-	play_score_label.text = "%d  (%dm)" % [score, dist]
-	play_coin_label.text = "★ %d" % coins
+	if score != _last_score or dist != _last_dist:
+		_last_score = score
+		_last_dist = dist
+		play_score_label.text = "%d  (%dm)" % [score, dist]
+	if coins != _last_coins:
+		_last_coins = coins
+		play_coin_label.text = "★ %d" % coins
 
 func update_telemetry(fps: float, _frame_ms: float, _draw_calls: int, _ram_mb: float) -> void:
-	if is_instance_valid(play_fps_label):
-		play_fps_label.text = "%d FPS" % int(round(fps))
+	var fps_int: int = int(round(fps))
+	if fps_int != _last_fps and is_instance_valid(play_fps_label):
+		_last_fps = fps_int
+		play_fps_label.text = "%d FPS" % fps_int

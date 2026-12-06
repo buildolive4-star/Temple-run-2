@@ -618,59 +618,90 @@ func request_jump() -> void:
 	jump_buffer_timer = INPUT_BUFFER_TIME
 
 func request_slide() -> void:
-	if not is_on_floor():
+	if position.y > 0.05:
 		velocity.y = minf(velocity.y, FAST_FALL_SPEED)
 	is_sliding = true
 	slide_timer = SLIDE_DURATION
 	_set_collider_slide(true)
 	_spawn_dust_burst(3)
 
-func _physics_process(delta: float) -> void:
+func _init_dust_pool() -> void:
+	_dust_nodes.clear()
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	for i: int in range(10):
+		var puff := MeshInstance3D.new()
+		puff.mesh = _dust_mesh
+		puff.material_override = _dust_mat
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		puff.visible = false
+		parent_node.add_child(puff)
+		_dust_nodes.append({
+			"node": puff,
+			"vel": Vector3.ZERO,
+			"life": 0.0,
+			"active": false
+		})
+
+func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
+	if _dust_nodes.is_empty():
+		_init_dust_pool()
 	_update_dust(dt)
 	_update_blob_shadow()
 
 	if is_crashed:
 		crash_timer += dt
-		if not is_on_floor():
+		if position.y > 0.0:
 			velocity.y -= GRAVITY * dt
-		velocity.x = lerpf(velocity.x, 0.0, dt * 6.0)
-		velocity.z = 0.0
-		move_and_slide()
+			position.y = maxf(0.0, position.y + velocity.y * dt)
+		else:
+			velocity.y = 0.0
+		velocity.x = lerpf(velocity.x, 0.0, minf(dt * 6.0, 1.0))
 		position.z = 0.0
 		_animate_crash(dt)
 		return
 
 	if not is_running_active:
-		if not is_on_floor():
-			velocity.y -= GRAVITY * dt
-		velocity.x = 0.0
-		velocity.z = 0.0
-		move_and_slide()
+		position.y = maxf(0.0, lerpf(position.y, 0.0, minf(dt * 12.0, 1.0)))
+		velocity = Vector3.ZERO
 		position.z = 0.0
 		_animate_idle(dt)
 		return
 
-	# Horizontal spring-damped lane switching physics
+	# Silky-smooth frame-synced spring lane switching (zero 60Hz/90Hz/120Hz jitter!)
 	var target_x: float = float(current_lane) * LANE_WIDTH
-	var x_diff: float = target_x - position.x
-	velocity.x = clampf(x_diff * 16.0, -24.0, 24.0)
-	velocity.z = 0.0
+	var prev_x: float = position.x
+	position.x = lerpf(position.x, target_x, 1.0 - exp(-18.0 * dt))
+	velocity.x = (position.x - prev_x) / maxf(dt, 0.001)
+	position.z = 0.0
 
-	var grounded: bool = is_on_floor()
+	var grounded: bool = position.y <= 0.01 and velocity.y <= 0.0
 	if grounded:
+		position.y = 0.0
+		velocity.y = 0.0
 		coyote_timer = COYOTE_TIME
 		if not _was_on_floor:
 			_spawn_dust_burst(3)
 	else:
 		coyote_timer = maxf(0.0, coyote_timer - dt)
 		velocity.y -= GRAVITY * dt
+		position.y += velocity.y * dt
+		if position.y <= 0.0:
+			position.y = 0.0
+			velocity.y = 0.0
+			grounded = true
+			if not _was_on_floor:
+				_spawn_dust_burst(3)
 	_was_on_floor = grounded
 
 	if jump_buffer_timer > 0.0:
 		jump_buffer_timer -= dt
 		if coyote_timer > 0.0:
 			velocity.y = JUMP_VELOCITY
+			position.y = 0.02
+			grounded = false
 			coyote_timer = 0.0
 			jump_buffer_timer = 0.0
 			is_sliding = false
@@ -684,13 +715,10 @@ func _physics_process(delta: float) -> void:
 			is_sliding = false
 			_set_collider_slide(false)
 
-	move_and_slide()
-	position.z = 0.0
-
-	var blend: float = clampf(dt * 18.0, 0.0, 1.0)
+	var blend: float = 1.0 - exp(-18.0 * dt)
 	if is_sliding:
 		_animate_slide(dt, blend)
-	elif not is_on_floor():
+	elif not grounded:
 		_animate_jump(dt, blend)
 	else:
 		_animate_sprint(dt, blend)
@@ -843,42 +871,37 @@ func _animate_crash(dt: float) -> void:
 	_rotate_bone_char_space("r_upperarm", -1.2 * t, 0.0, 0.65 * t, blend)
 
 func _spawn_dust_burst(count: int) -> void:
-	var parent_node: Node = get_parent()
-	if parent_node == null or _dust_nodes.size() > 14:
-		return
-	for i: int in range(count):
-		var puff := MeshInstance3D.new()
-		puff.mesh = _dust_mesh
-		puff.material_override = _dust_mat
-		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var init_s: float = randf_range(0.65, 1.25)
-		puff.scale = Vector3(init_s, init_s, init_s)
-		puff.position = Vector3(
-			position.x + randf_range(-0.32, 0.32),
-			maxf(0.08, position.y + 0.08),
-			position.z + randf_range(-0.18, 0.30)
-		)
-		parent_node.add_child(puff)
-		_dust_nodes.append({
-			"node": puff,
-			"vel": Vector3(randf_range(-1.2, 1.2), randf_range(0.7, 2.1), randf_range(2.4, 5.2)),
-			"life": 0.38
-		})
+	var spawned: int = 0
+	for d: Dictionary in _dust_nodes:
+		if not bool(d["active"]):
+			var puff: MeshInstance3D = d["node"]
+			var init_s: float = randf_range(0.65, 1.22)
+			puff.scale = Vector3(init_s, init_s, init_s)
+			puff.position = Vector3(
+				position.x + randf_range(-0.30, 0.30),
+				maxf(0.08, position.y + 0.08),
+				position.z + randf_range(-0.16, 0.28)
+			)
+			puff.visible = true
+			d["vel"] = Vector3(randf_range(-1.2, 1.2), randf_range(0.7, 2.0), randf_range(2.4, 5.2))
+			d["life"] = 0.36
+			d["active"] = true
+			spawned += 1
+			if spawned >= count:
+				return
 
 func _update_dust(dt: float) -> void:
-	var keep: Array[Dictionary] = []
 	for d: Dictionary in _dust_nodes:
-		var n: MeshInstance3D = d["node"]
-		if not is_instance_valid(n):
+		if not bool(d["active"]):
 			continue
+		var n: MeshInstance3D = d["node"]
 		var life: float = float(d["life"]) - dt
 		if life <= 0.0:
-			n.queue_free()
+			d["active"] = false
+			n.visible = false
 			continue
 		var vel: Vector3 = d["vel"]
 		n.position += vel * dt
-		var s: float = maxf(0.05, life / 0.38)
+		var s: float = maxf(0.05, life / 0.36)
 		n.scale = Vector3(s, s, s)
 		d["life"] = life
-		keep.append(d)
-	_dust_nodes = keep

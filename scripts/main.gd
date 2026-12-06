@@ -43,7 +43,8 @@ var _world_ready_text: String = "Loading 3D Temple World..."
 var _low_fps_streak: int = 0
 
 func _ready() -> void:
-	Engine.max_fps = 60
+	process_priority = 10
+	Engine.max_fps = 0
 	_load_save_data()
 	_apply_difficulty_tuning()
 	_setup_environment_and_lights()
@@ -294,18 +295,18 @@ func _on_obstacle_hit() -> void:
 		return
 	_trigger_game_over()
 
-func _physics_process(delta: float) -> void:
+func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
 
 	if current_page == GamePage.PLAYING and is_running and not is_game_over:
 		run_speed = minf(max_speed, run_speed + dt * speed_accel)
 		player.call("set_running_state", true, run_speed)
 		distance_traveled += run_speed * dt
-		spawner.call("advance_track", dt, run_speed)
+		spawner.call("advance_track", dt, run_speed, player.position, bool(player.get("is_sliding")))
 		var score: int = int(distance_traveled * 2.0) + coins_collected * 25
 		hud.call("update_score", score, int(distance_traveled), coins_collected, run_speed)
 
-	# Smooth cinematic camera framing tailored to each page
+	# Smooth cinematic camera framing tailored to each page (frame-rate independent!)
 	var shake_offset := Vector3.ZERO
 	if camera_shake > 0.0:
 		camera_shake = maxf(0.0, camera_shake - dt * 2.8)
@@ -321,9 +322,9 @@ func _physics_process(delta: float) -> void:
 
 	match current_page:
 		GamePage.HOME, GamePage.SETTINGS:
-			target_pos = Vector3(0.75, 2.35, 5.15)
-			target_look = Vector3(0.0, 1.30, -4.0)
-			target_fov = 60.0
+			target_pos = Vector3(0.65, 2.45, 5.45)
+			target_look = Vector3(0.0, 1.50, -6.0)
+			target_fov = 62.0
 		GamePage.CHARACTERS:
 			target_pos = Vector3(0.35, 1.78, 3.65)
 			target_look = Vector3(0.0, 1.05, 0.0)
@@ -338,8 +339,10 @@ func _physics_process(delta: float) -> void:
 			) + shake_offset
 			target_look = Vector3(player.position.x * 0.44, 1.60 + player.position.y * 0.24, -14.5)
 
-	camera.fov = lerpf(camera.fov, target_fov, minf(dt * 5.0, 1.0))
-	camera.position = camera.position.lerp(target_pos, minf(dt * 8.0, 1.0))
+	var fov_t: float = 1.0 - exp(-6.0 * dt)
+	var pos_t: float = 1.0 - exp(-10.0 * dt)
+	camera.fov = lerpf(camera.fov, target_fov, fov_t)
+	camera.position = camera.position.lerp(target_pos, pos_t)
 	camera.look_at(target_look, Vector3.UP)
 
 func _trigger_game_over() -> void:
