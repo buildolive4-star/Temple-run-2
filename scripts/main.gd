@@ -975,28 +975,64 @@ func _trigger_game_over() -> void:
 	_save_data()
 	hud.call("show_game_over", final_score, best_score, is_new_best, int(distance_traveled), coins_collected, total_coins)
 
+func _cfg_int(cfg: ConfigFile, section: String, key: String, fallback: int) -> int:
+	var v: Variant = cfg.get_value(section, key, fallback)
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return int(v)
+	return fallback
+
+func _cfg_bool(cfg: ConfigFile, section: String, key: String, fallback: bool) -> bool:
+	var v: Variant = cfg.get_value(section, key, fallback)
+	if typeof(v) == TYPE_BOOL:
+		return bool(v)
+	return fallback
+
+func _cfg_str(cfg: ConfigFile, section: String, key: String, fallback: String) -> String:
+	var v: Variant = cfg.get_value(section, key, fallback)
+	if typeof(v) == TYPE_STRING:
+		return String(v)
+	return fallback
+
+func _try_load_cfg(cfg: ConfigFile, path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var f_len: int = f.get_length()
+	f.close()
+	if f_len <= 0 or f_len > 65536:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		return false
+	var err: int = cfg.load(path)
+	if err != OK:
+		# Corrupted save file from mid-kill: delete it so it can never break relaunch
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		return false
+	return true
+
 func _load_save_data() -> void:
 	var cfg := ConfigFile.new()
-	var err: int = cfg.load("user://insta_run_save.cfg")
-	if err != OK:
-		err = cfg.load("user://temple_run_save.cfg")
-	if err == OK:
-		best_score = maxi(0, int(cfg.get_value("stats", "best_score", 0)))
-		total_coins = maxi(0, int(cfg.get_value("stats", "total_coins", 1250)))
-		total_diamonds = maxi(0, int(cfg.get_value("stats", "total_diamonds", 50)))
-		total_runs = maxi(0, int(cfg.get_value("stats", "total_runs", 0)))
-		player_xp = maxi(0, int(cfg.get_value("stats", "player_xp", 120)))
-		player_level = maxi(1, int(cfg.get_value("stats", "player_level", 1)))
-		var loaded_char: String = String(cfg.get_value("player", "character_id", "explorer"))
+	var loaded: bool = _try_load_cfg(cfg, "user://insta_run_save.cfg")
+	if not loaded:
+		loaded = _try_load_cfg(cfg, "user://temple_run_save.cfg")
+	if loaded:
+		best_score = maxi(0, _cfg_int(cfg, "stats", "best_score", 0))
+		total_coins = maxi(0, _cfg_int(cfg, "stats", "total_coins", 1250))
+		total_diamonds = maxi(0, _cfg_int(cfg, "stats", "total_diamonds", 50))
+		total_runs = maxi(0, _cfg_int(cfg, "stats", "total_runs", 0))
+		player_xp = maxi(0, _cfg_int(cfg, "stats", "player_xp", 120))
+		player_level = maxi(1, _cfg_int(cfg, "stats", "player_level", 1))
+		var loaded_char: String = _cfg_str(cfg, "player", "character_id", "explorer")
 		# Fox/Werewolf is Chaser-only now: force valid human Hero!
 		selected_character_id = loaded_char if (loaded_char == "explorer" or loaded_char == "soldier") else "explorer"
-		selected_mode = clampi(int(cfg.get_value("player", "selected_mode", 0)), 0, 2)
-		upgrade_health_lvl = clampi(int(cfg.get_value("upgrades", "health", 1)), 1, 10)
-		upgrade_speed_lvl = clampi(int(cfg.get_value("upgrades", "speed", 1)), 1, 10)
-		upgrade_defense_lvl = clampi(int(cfg.get_value("upgrades", "defense", 1)), 1, 10)
-		equipped_skin = String(cfg.get_value("shop", "equipped_skin", "skin_classic"))
-		equipped_weapon = String(cfg.get_value("shop", "equipped_weapon", "weapon_none"))
-		daily_claimed_day = String(cfg.get_value("rewards", "daily_day", ""))
+		selected_mode = clampi(_cfg_int(cfg, "player", "selected_mode", 0), 0, 2)
+		upgrade_health_lvl = clampi(_cfg_int(cfg, "upgrades", "health", 1), 1, 10)
+		upgrade_speed_lvl = clampi(_cfg_int(cfg, "upgrades", "speed", 1), 1, 10)
+		upgrade_defense_lvl = clampi(_cfg_int(cfg, "upgrades", "defense", 1), 1, 10)
+		equipped_skin = _cfg_str(cfg, "shop", "equipped_skin", "skin_classic")
+		equipped_weapon = _cfg_str(cfg, "shop", "equipped_weapon", "weapon_none")
+		daily_claimed_day = _cfg_str(cfg, "rewards", "daily_day", "")
 
 		# Safe PackedStringArray persistence (migrates old Dictionary format cleanly without crashes)
 		var saved_keys: Variant = cfg.get_value("shop", "owned_keys", null)
@@ -1017,11 +1053,11 @@ func _load_save_data() -> void:
 		owned_items["skin_classic"] = true
 		owned_items["weapon_none"] = true
 
-		quality_mode = clampi(int(cfg.get_value("settings", "quality_mode", 1)), 0, 2)
-		difficulty_mode = clampi(int(cfg.get_value("settings", "difficulty_mode", 1)), 0, 2)
-		show_fps = bool(cfg.get_value("settings", "show_fps", false))
-		sound_enabled = bool(cfg.get_value("settings", "sound_enabled", true))
-		music_enabled = bool(cfg.get_value("settings", "music_enabled", true))
+		quality_mode = clampi(_cfg_int(cfg, "settings", "quality_mode", 1), 0, 2)
+		difficulty_mode = clampi(_cfg_int(cfg, "settings", "difficulty_mode", 1), 0, 2)
+		show_fps = _cfg_bool(cfg, "settings", "show_fps", false)
+		sound_enabled = _cfg_bool(cfg, "settings", "sound_enabled", true)
+		music_enabled = _cfg_bool(cfg, "settings", "music_enabled", true)
 
 func _clean_exit_app() -> void:
 	if _is_exiting:
@@ -1030,11 +1066,8 @@ func _clean_exit_app() -> void:
 	_save_data()
 	AudioManager.shutdown_for_exit()
 	get_tree().paused = false
-	if OS.get_name() == "Android":
-		# Prevent Godot 4.3 Android zombie-process relaunch bug after swiping from Recent Apps!
-		OS.kill(OS.get_process_id())
-	else:
-		get_tree().quit()
+	# Let Godot Android Godot.kt run clean EGL/Audio teardown + process termination
+	get_tree().quit()
 
 func _notification(what: int) -> void:
 	match what:
@@ -1051,7 +1084,10 @@ func _notification(what: int) -> void:
 			AudioManager.set_gameplay_intensity(current_page == GamePage.PLAYING or current_page == GamePage.INTRO)
 			_update_sky_backdrop_transform(true)
 		NOTIFICATION_WM_CLOSE_REQUEST:
-			_clean_exit_app()
+			if not _is_exiting:
+				_is_exiting = true
+				_save_data()
+				AudioManager.shutdown_for_exit()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			match current_page:
 				GamePage.MODE_SELECT, GamePage.CHARACTERS, GamePage.UPGRADE, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS, GamePage.GAME_OVER:
