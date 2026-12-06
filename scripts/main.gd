@@ -16,6 +16,8 @@ enum GamePage {
 var player: CharacterBody3D
 var spawner: Node3D
 var camera: Camera3D
+var sky_backdrop: MeshInstance3D
+var _sky_tex_aspect: float = 0.5628
 var hud: CanvasLayer
 
 var current_page: GamePage = GamePage.HOME
@@ -105,15 +107,15 @@ func _setup_environment_and_lights() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.adjustment_enabled = false
 
-	# Lightweight depth fog only far down the track (>72m) so foreground stays 100% sharp & vivid
+	# Lightweight golden sunrise horizon haze far down the track (>76m) blending seamlessly into the backdrop!
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.92, 0.72, 0.45)
-	env.fog_light_energy = 0.58
-	env.fog_depth_curve = 1.4
-	env.fog_depth_begin = 72.0
-	env.fog_depth_end = 136.0
-	env.fog_sky_affect = 0.14
+	env.fog_light_color = Color(0.98, 0.78, 0.42)
+	env.fog_light_energy = 0.62
+	env.fog_depth_curve = 1.45
+	env.fog_depth_begin = 76.0
+	env.fog_depth_end = 138.0
+	env.fog_sky_affect = 0.0
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -121,28 +123,75 @@ func _setup_environment_and_lights() -> void:
 
 	sun_light = DirectionalLight3D.new()
 	sun_light.add_to_group("sun_lights")
-	sun_light.light_color = Color(1.0, 0.93, 0.80)
-	sun_light.light_energy = 1.60
+	sun_light.light_color = Color(1.0, 0.94, 0.78)
+	sun_light.light_energy = 1.65
 	sun_light.shadow_enabled = false
-	sun_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
+	sun_light.rotation_degrees = Vector3(-36.0, -28.0, 0.0)
 	add_child(sun_light)
 
 	var fill := DirectionalLight3D.new()
-	fill.light_color = Color(0.60, 0.80, 0.94)
-	fill.light_energy = 0.36
+	fill.light_color = Color(0.55, 0.78, 1.0)
+	fill.light_energy = 0.42
 	fill.shadow_enabled = false
-	fill.rotation_degrees = Vector3(-24.0, 142.0, 0.0)
+	fill.rotation_degrees = Vector3(-24.0, 146.0, 0.0)
 	add_child(fill)
 
 func _setup_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 62.0
 	camera.near = 0.2
-	camera.far = 148.0
+	camera.far = 185.0
 	camera.position = Vector3(0.8, 2.4, 4.9)
 	add_child(camera)
 	camera.current = true
 	camera.look_at(Vector3(0.0, 1.35, -3.5), Vector3.UP)
+	_setup_sky_backdrop()
+
+func _setup_sky_backdrop() -> void:
+	if not ResourceLoader.exists("res://assets/textures/sky_backdrop.png"):
+		return
+	var res: Resource = load("res://assets/textures/sky_backdrop.png")
+	if not (res is Texture2D):
+		return
+	var tex: Texture2D = res as Texture2D
+	_sky_tex_aspect = float(tex.get_width()) / maxf(float(tex.get_height()), 1.0)
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.disable_fog = true
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	sky_backdrop = MeshInstance3D.new()
+	sky_backdrop.mesh = quad
+	sky_backdrop.material_override = mat
+	sky_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sky_backdrop.position = Vector3(0.0, 0.0, -172.0)
+	camera.add_child(sky_backdrop)
+	_update_sky_backdrop_transform()
+
+func _update_sky_backdrop_transform() -> void:
+	if not is_instance_valid(sky_backdrop) or not is_instance_valid(camera):
+		return
+	var vp: Viewport = get_viewport()
+	if vp == null:
+		return
+	var vp_size: Vector2 = vp.get_visible_rect().size
+	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
+		return
+	var dist: float = 172.0
+	var frust_h: float = 2.0 * dist * tan(deg_to_rad(camera.fov * 0.5)) * 1.04
+	var frust_w: float = frust_h * (vp_size.x / vp_size.y)
+	# Aspect-locked cover scale -> ZERO stretching on any Android phone or tablet!
+	var quad_w: float = maxf(frust_w, frust_h * _sky_tex_aspect)
+	var quad_h: float = quad_w / maxf(_sky_tex_aspect, 0.1)
+	sky_backdrop.scale = Vector3(quad_w, quad_h, 1.0)
+	sky_backdrop.position = Vector3(0.0, frust_h * 0.02, -dist)
 
 func _setup_world_nodes() -> void:
 	spawner = Node3D.new()
@@ -344,6 +393,7 @@ func _process(delta: float) -> void:
 	camera.fov = lerpf(camera.fov, target_fov, fov_t)
 	camera.position = camera.position.lerp(target_pos, pos_t)
 	camera.look_at(target_look, Vector3.UP)
+	_update_sky_backdrop_transform()
 
 func _trigger_game_over() -> void:
 	current_page = GamePage.GAME_OVER

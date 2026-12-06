@@ -352,7 +352,7 @@ func _build_settings_page(parent: Control) -> void:
 	tips_panel.add_theme_stylebox_override("panel", _make_style(Color(0.09, 0.12, 0.19, 0.92), Color(0.20, 0.82, 0.92, 0.40), 16, 1, 14))
 	v.add_child(tips_panel)
 	tips_panel.add_child(_make_label(
-		"HOW TO PLAY:\n• Swipe Left / Right: Change Lanes & Dodge Pink Crystals\n• Swipe Up: Jump Hurdles & Fallen Ancient Trees\n• Swipe Down: Slide Under Temple Beams",
+		"HOW TO PLAY:\n• Swipe Left / Right: Dodge Fire, Torii Gates & Pink Crystals\n• Swipe Up: Jump Twisted Trees & Fallen Ancient Trees\n• Swipe Down: Slide Under Tree Arches",
 		16,
 		Color(0.88, 0.93, 0.98)
 	))

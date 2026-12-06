@@ -28,8 +28,15 @@ const ENV_MODEL_KEYWORDS: Array[String] = [
 	"crystal",
 	"deities",
 	"hindu",
+	"mandir",
 	"sakura",
-	"樱花"
+	"樱花",
+	"fire",
+	"coin",
+	"tori",
+	"torii",
+	"japanese",
+	"twisted"
 ]
 
 const LANE_WIDTH: float = 2.7

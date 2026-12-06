@@ -87,8 +87,7 @@ bpy.ops.export_scene.gltf(
     export_texcoords=True,
     export_normals=True,
     export_materials="EXPORT",
-    export_image_format="JPEG",
-    export_jpeg_quality=85,
+    export_image_format="AUTO",
 )
 '''
 
@@ -116,25 +115,51 @@ def get_optimization_plan(name_lower: str, info: dict):
     if any(k in name_lower for k in ("explorer", "soldier", "werewolf", "male modell")):
         return None
 
-    # 2. Rigged Pink Crystal Obstacle: reduce 29K -> 5,500 tris while PRESERVING skeleton + 1K texture!
+    # 2. Animated Fire Obstacle: preserve 100% original animation tracks & alpha glow!
+    if "fire" in name_lower:
+        if info["anims"] > 0 or info["skins"] > 0:
+            return None
+        if info["tris"] > 5500:
+            return {"target_tris": 4500, "max_tex": 1024, "keep_rig": False}
+        return None
+
+    # 3. Rigged Pink Crystal Obstacle: reduce 29K -> 5,500 tris while PRESERVING skeleton + 1K texture!
     if "crystal" in name_lower:
         if info["tris"] > 7500:
             return {"target_tris": 5500, "max_tex": 1024, "keep_rig": info["skins"] > 0}
         return None
 
-    # 3. Hero Demon Temple Gate: gentle reduction 20.7K -> 10,000 tris, keep 1K HD texture!
+    # 4. 3D Stylized Coin: many visible simultaneously -> ultra-clean 1,000 tris + crisp 512px texture!
+    if "coin" in name_lower:
+        if info["tris"] > 1200:
+            return {"target_tris": 1000, "max_tex": 512, "keep_rig": False}
+        return None
+
+    # 5. Foreground Close-Up Obstacles (Tree Arch, Twisted Tree, Torii Gate): crisp 4.5K-5K tris + 1K HD texture!
+    if "tori" in name_lower or "torii" in name_lower or "japanese" in name_lower:
+        if info["tris"] > 5800:
+            return {"target_tris": 5000, "max_tex": 1024, "keep_rig": False}
+        return None
+    if "tree arch" in name_lower or "tree_arch" in name_lower or "twisted" in name_lower:
+        if info["tris"] > 5500:
+            return {"target_tris": 4500, "max_tex": 1024, "keep_rig": False}
+        return None
+
+    # 6. Hero Demon Temple Gate: gentle reduction 20.7K -> 10,000 tris, keep 1K HD texture!
     if "tripo demo" in name_lower or "gate" in name_lower:
         if info["tris"] > 12000:
             return {"target_tris": 10000, "max_tex": 1024, "keep_rig": False}
         return None
 
-    # 4. Any other rigged character model: leave untouched
+    # 7. Any other rigged/animated model: leave untouched so animations stay 100% intact
     if info["skins"] > 0 or info["anims"] > 0:
         return None
 
-    # 5. Static Background Scenery: mobile AAA budget (1.8K - 4.5K tris + crisp 512px textures)
-    if "deities" in name_lower or "hindu" in name_lower:
-        return {"target_tris": 4500, "max_tex": 512, "keep_rig": False}
+    # 8. Grand Hindu Mandir Landmark: crisp 6,000 tris + 1K HD textures so deities look sharp!
+    if "deities" in name_lower or "hindu" in name_lower or "mandir" in name_lower:
+        return {"target_tris": 6000, "max_tex": 1024, "keep_rig": False}
+
+    # 9. Static Background Scenery: mobile AAA budget (1.8K - 4.5K tris + crisp 512px textures)
     if "rock" in name_lower:
         return {"target_tris": 1800, "max_tex": 512, "keep_rig": False}
     if "bamboo" in name_lower or "bambusa" in name_lower:
