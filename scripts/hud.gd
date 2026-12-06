@@ -1,10 +1,20 @@
 extends CanvasLayer
 
+signal get_started_pressed
 signal play_pressed
+signal mode_selected_play(mode_id: int)
 signal open_characters_pressed
+signal open_upgrade_pressed
+signal open_shop_pressed
+signal open_profile_pressed
+signal open_more_pressed
 signal open_settings_pressed
 signal back_to_home_pressed
 signal character_selected(char_id: String)
+signal upgrade_hero_pressed(stat_key: String)
+signal shop_buy_item(item_id: String, cost: int, currency: String)
+signal claim_daily_reward
+signal buy_currency_pressed
 signal quality_changed(mode: int)
 signal difficulty_changed(mode: int)
 signal fps_toggled(show_fps: bool)
@@ -13,32 +23,94 @@ signal music_toggled(enabled: bool)
 signal pause_pressed
 signal resume_pressed
 signal restart_pressed
+signal revive_accepted
+signal revive_declined
 
-# Root page containers
+# Page containers
+var page_welcome: Control
+var page_loading: Control
 var page_home: Control
+var page_mode_select: Control
 var page_characters: Control
+var page_upgrade: Control
+var page_shop: Control
+var page_profile: Control
+var page_more: Control
 var page_settings: Control
+var page_intro: Control
 var page_playing: Control
 var page_pause: Control
+var page_revive: Control
 var page_gameover: Control
 
-# Home page widgets (with full-loading gate!)
+# Shared branding textures
+var tex_logo: Texture2D
+var tex_welcome: Texture2D
+
+# Loading widgets
+var load_bar: ProgressBar
+var load_pct_label: Label
+var load_status_label: Label
+
+# Home widgets
 var home_coins_label: Label
+var home_diamonds_label: Label
 var home_best_label: Label
 var home_status_label: Label
 var home_play_btn: Button
-var home_load_bar: ProgressBar
 var _world_ready: bool = false
 var _load_pct: int = 0
 
+# Mode select widgets
+var _mode_cards: Array[Button] = []
+var _selected_mode_id: int = 0
+var mode_coins_label: Label
+var mode_diamonds_label: Label
+
 # Character select widgets
-var char_title_label: Label
+var char_name_label: Label
 var char_sub_label: Label
-var char_play_btn: Button
+var char_coins_label: Label
+var char_diamonds_label: Label
 var _char_buttons: Dictionary = {}
 var _char_catalog: Array[Dictionary] = []
+var _char_order: Array[String] = ["explorer", "soldier", "werewolf"]
 var _selected_char_id: String = "explorer"
-var _selected_char_name: String = "Explorer"
+
+# Upgrade widgets
+var upg_coins_label: Label
+var upg_hero_label: Label
+var upg_level_label: Label
+var upg_health_bar: ProgressBar
+var upg_speed_bar: ProgressBar
+var upg_defense_bar: ProgressBar
+var upg_health_lbl: Label
+var upg_speed_lbl: Label
+var upg_defense_lbl: Label
+var _selected_upg_stat: String = "auto"
+
+# Shop widgets
+var shop_coins_label: Label
+var shop_diamonds_label: Label
+var _shop_tab_btns: Array[Button] = []
+var _shop_grid: GridContainer
+var _shop_active_tab: int = 0
+var _shop_owned: Dictionary = {}
+var _shop_eq_skin: String = "skin_classic"
+var _shop_eq_weapon: String = "weapon_none"
+var _shop_eq_char: String = "explorer"
+
+# Profile & Leaderboard widgets
+var prof_name_label: Label
+var prof_level_label: Label
+var prof_xp_bar: ProgressBar
+var prof_stats_label: Label
+var prof_lb_box: VBoxContainer
+
+# More dashboard widgets
+var more_daily_btn: Button
+var more_missions_lbl: Label
+var more_achieve_lbl: Label
 
 # Settings widgets
 var _quality_btns: Array[Button] = []
@@ -52,10 +124,15 @@ var _show_fps: bool = true
 var _sound_on: bool = true
 var _music_on: bool = true
 
-# Playing HUD widgets
+# Intro & Playing HUD widgets
+var intro_mode_label: Label
 var play_score_label: Label
 var play_coin_label: Label
 var play_fps_label: Label
+var play_shield_pill: PanelContainer
+var play_shield_label: Label
+var play_magnet_pill: PanelContainer
+var play_magnet_label: Label
 var _last_score: int = -1
 var _last_dist: int = -1
 var _last_coins: int = -1
@@ -65,17 +142,41 @@ var _last_fps: int = -1
 var gameover_heading: Label
 var gameover_stats_label: Label
 
+# Toast banner
+var toast_panel: PanelContainer
+var toast_label: Label
+var _toast_timer: float = 0.0
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if ResourceLoader.exists("res://assets/textures/game_logo.png"):
+		var r1: Resource = load("res://assets/textures/game_logo.png")
+		if r1 is Texture2D:
+			tex_logo = r1 as Texture2D
+	if ResourceLoader.exists("res://assets/textures/welcome_bg.png"):
+		var r2: Resource = load("res://assets/textures/welcome_bg.png")
+		if r2 is Texture2D:
+			tex_welcome = r2 as Texture2D
 	_build_all_pages()
 
-func _make_style(bg: Color, border: Color, radius: int = 18, border_w: int = 2, pad: int = 18) -> StyleBoxFlat:
+func _process(delta: float) -> void:
+	if _toast_timer > 0.0:
+		_toast_timer -= delta
+		if _toast_timer <= 0.0 and is_instance_valid(toast_panel):
+			toast_panel.visible = false
+
+func _make_style(bg: Color, border: Color, radius: int = 18, border_w: int = 2, pad: int = 14, shadow: bool = true) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(border_w)
+	sb.border_width_bottom = border_w + (3 if shadow else 0)
 	sb.set_corner_radius_all(radius)
 	sb.set_content_margin_all(pad)
+	if shadow:
+		sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+		sb.shadow_size = 6
+		sb.shadow_offset = Vector2(0, 3)
 	return sb
 
 func _style_button(btn: Button, bg: Color, border: Color, text_col: Color, font_px: int = 22, radius: int = 16) -> void:
@@ -84,11 +185,11 @@ func _style_button(btn: Button, bg: Color, border: Color, text_col: Color, font_
 	btn.add_theme_color_override("font_hover_color", text_col)
 	btn.add_theme_color_override("font_pressed_color", text_col)
 	btn.add_theme_color_override("font_disabled_color", Color(0.75, 0.80, 0.88))
-	btn.add_theme_stylebox_override("normal", _make_style(bg, border, radius, 2, 12))
-	btn.add_theme_stylebox_override("hover", _make_style(bg.lightened(0.08), border.lightened(0.12), radius, 2, 12))
-	btn.add_theme_stylebox_override("pressed", _make_style(bg.darkened(0.12), border, radius, 2, 12))
-	btn.add_theme_stylebox_override("focus", _make_style(bg, border, radius, 2, 12))
-	btn.add_theme_stylebox_override("disabled", _make_style(Color(0.14, 0.17, 0.24, 0.92), Color(0.32, 0.42, 0.56, 0.70), radius, 2, 12))
+	btn.add_theme_stylebox_override("normal", _make_style(bg, border, radius, 2, 10, true))
+	btn.add_theme_stylebox_override("hover", _make_style(bg.lightened(0.10), border.lightened(0.12), radius, 2, 10, true))
+	btn.add_theme_stylebox_override("pressed", _make_style(bg.darkened(0.14), border, radius, 2, 10, false))
+	btn.add_theme_stylebox_override("focus", _make_style(bg, border, radius, 2, 10, true))
+	btn.add_theme_stylebox_override("disabled", _make_style(Color(0.16, 0.19, 0.26, 0.92), Color(0.36, 0.44, 0.56, 0.70), radius, 2, 10, false))
 
 func _make_label(txt: String, px: int, col: Color, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT, wrap: bool = true) -> Label:
 	var lbl := Label.new()
@@ -98,18 +199,50 @@ func _make_label(txt: String, px: int, col: Color, align: HorizontalAlignment = 
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
 	lbl.add_theme_font_size_override("font_size", px)
 	lbl.add_theme_color_override("font_color", col)
-	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.78))
 	lbl.add_theme_constant_override("shadow_offset_x", 2)
 	lbl.add_theme_constant_override("shadow_offset_y", 2)
 	return lbl
 
-func _make_pill(text_val: String, col: Color, px: int = 20, min_w: float = 0.0) -> Dictionary:
+func _make_pill(text_val: String, col: Color, px: int = 19, min_w: float = 0.0, bg: Color = Color(0.06, 0.09, 0.16, 0.86), border: Color = Color(0.96, 0.76, 0.24, 0.75)) -> Dictionary:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(min_w, 50.0)
-	panel.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.08, 0.13, 0.82), Color(0.95, 0.74, 0.28, 0.45), 14, 1, 8))
+	panel.custom_minimum_size = Vector2(min_w, 46.0)
+	panel.add_theme_stylebox_override("panel", _make_style(bg, border, 14, 2, 6, false))
 	var lbl: Label = _make_label(text_val, px, col, HORIZONTAL_ALIGNMENT_CENTER, false)
 	panel.add_child(lbl)
 	return {"panel": panel, "label": lbl}
+
+func _make_currency_bar() -> Dictionary:
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+
+	var c_pill: Dictionary = _make_pill("🪙 1250", Color(1.0, 0.86, 0.26), 17, 102.0)
+	box.add_child(c_pill["panel"])
+
+	var d_pill: Dictionary = _make_pill("💎 50", Color(0.38, 0.90, 1.0), 17, 78.0)
+	box.add_child(d_pill["panel"])
+
+	var plus_btn := Button.new()
+	plus_btn.text = "+"
+	plus_btn.custom_minimum_size = Vector2(44, 46)
+	_style_button(plus_btn, Color(0.12, 0.72, 0.28), Color(0.48, 1.0, 0.56), Color.WHITE, 22, 13)
+	plus_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		buy_currency_pressed.emit()
+	)
+	box.add_child(plus_btn)
+	return {"box": box, "coins": c_pill["label"], "diamonds": d_pill["label"]}
+
+func _make_progress_bar(fill_col: Color, height_px: float = 18.0) -> ProgressBar:
+	var pb := ProgressBar.new()
+	pb.min_value = 0.0
+	pb.max_value = 100.0
+	pb.value = 10.0
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(0, height_px)
+	pb.add_theme_stylebox_override("background", _make_style(Color(0.08, 0.11, 0.18), Color(0.32, 0.42, 0.56), 9, 1, 2, false))
+	pb.add_theme_stylebox_override("fill", _make_style(fill_col, fill_col.lightened(0.25), 8, 0, 0, false))
+	return pb
 
 func _build_all_pages() -> void:
 	var root := Control.new()
@@ -117,164 +250,488 @@ func _build_all_pages() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
+	_build_welcome_page(root)
+	_build_loading_page(root)
 	_build_home_page(root)
+	_build_mode_select_page(root)
 	_build_characters_page(root)
+	_build_upgrade_page(root)
+	_build_shop_page(root)
+	_build_profile_page(root)
+	_build_more_page(root)
 	_build_settings_page(root)
+	_build_intro_page(root)
 	_build_playing_hud(root)
 	_build_pause_page(root)
+	_build_revive_page(root)
 	_build_gameover_page(root)
+	_build_toast(root)
 
+func _build_toast(parent: Control) -> void:
+	toast_panel = PanelContainer.new()
+	toast_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	toast_panel.offset_left = 70
+	toast_panel.offset_right = -70
+	toast_panel.offset_top = 108
+	toast_panel.offset_bottom = 158
+	toast_panel.visible = false
+	toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_panel.add_theme_stylebox_override("panel", _make_style(Color(0.08, 0.14, 0.24, 0.94), Color(1.0, 0.82, 0.22), 18, 2, 10, true))
+	toast_label = _make_label("", 19, Color(1.0, 0.92, 0.48), HORIZONTAL_ALIGNMENT_CENTER, false)
+	toast_panel.add_child(toast_label)
+	parent.add_child(toast_panel)
+
+func show_toast(msg: String) -> void:
+	if is_instance_valid(toast_panel) and is_instance_valid(toast_label):
+		toast_label.text = msg
+		toast_panel.visible = true
+		_toast_timer = 2.0
+
+# ---------------------------------------------------------------------------
+# 1. WELCOME PAGE (User's Welcome Artwork + Glossy GET STARTED Button!)
+# ---------------------------------------------------------------------------
+func _build_welcome_page(parent: Control) -> void:
+	page_welcome = Control.new()
+	page_welcome.set_anchors_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(page_welcome)
+
+	if tex_welcome != null:
+		var bg := TextureRect.new()
+		bg.texture = tex_welcome
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		page_welcome.add_child(bg)
+	else:
+		var cr := ColorRect.new()
+		cr.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cr.color = Color(0.08, 0.14, 0.24)
+		page_welcome.add_child(cr)
+
+	# Bottom glossy CTA dock
+	var dock := PanelContainer.new()
+	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	dock.offset_left = 28
+	dock.offset_right = -28
+	dock.offset_top = -196
+	dock.offset_bottom = -44
+	dock.add_theme_stylebox_override("panel", _make_style(Color(0.04, 0.06, 0.12, 0.78), Color(1.0, 0.80, 0.22, 0.85), 24, 2, 16, true))
+	page_welcome.add_child(dock)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	dock.add_child(v)
+
+	var start_btn := Button.new()
+	start_btn.text = "▶  GET STARTED"
+	start_btn.custom_minimum_size = Vector2(0, 72)
+	_style_button(start_btn, Color(0.14, 0.72, 0.26), Color(0.64, 1.0, 0.56), Color.WHITE, 28, 20)
+	start_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		get_started_pressed.emit()
+	)
+	v.add_child(start_btn)
+
+	v.add_child(_make_label("Ancient Temple 3D Runner • HD 60 FPS Edition", 15, Color(1.0, 0.92, 0.68), HORIZONTAL_ALIGNMENT_CENTER))
+
+# ---------------------------------------------------------------------------
+# 2. LOADING SCREEN (Downloads/Prepares ALL 3D Models 0% -> 100%!)
+# ---------------------------------------------------------------------------
+func _build_loading_page(parent: Control) -> void:
+	page_loading = Control.new()
+	page_loading.set_anchors_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(page_loading)
+
+	if tex_welcome != null:
+		var bg := TextureRect.new()
+		bg.texture = tex_welcome
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		bg.modulate = Color(0.45, 0.48, 0.56, 1.0)
+		page_loading.add_child(bg)
+
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.offset_left = -300
+	card.offset_right = 300
+	card.offset_top = -220
+	card.offset_bottom = 220
+	card.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.92), Color(1.0, 0.78, 0.22), 26, 3, 24, true))
+	page_loading.add_child(card)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	card.add_child(v)
+
+	if tex_logo != null:
+		var logo_box := CenterContainer.new()
+		var logo_frame := PanelContainer.new()
+		logo_frame.add_theme_stylebox_override("panel", _make_style(Color(0.12, 0.10, 0.06), Color(1.0, 0.80, 0.24), 22, 3, 6, true))
+		var logo_rect := TextureRect.new()
+		logo_rect.texture = tex_logo
+		logo_rect.custom_minimum_size = Vector2(138, 138)
+		logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		logo_frame.add_child(logo_rect)
+		logo_box.add_child(logo_frame)
+		v.add_child(logo_box)
+
+	v.add_child(_make_label("INSTA RUN ADVENTURE", 30, Color(1.0, 0.84, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
+	load_status_label = _make_label("Preparing 3D Temple Models...", 17, Color(0.86, 0.94, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+	v.add_child(load_status_label)
+
+	load_bar = _make_progress_bar(Color(0.18, 0.86, 0.36), 24.0)
+	v.add_child(load_bar)
+
+	load_pct_label = _make_label("0%", 22, Color(1.0, 0.90, 0.44), HORIZONTAL_ALIGNMENT_CENTER)
+	v.add_child(load_pct_label)
+
+# ---------------------------------------------------------------------------
+# 3. ULTRA-PREMIUM 3D HOME SCREEN (Logo, Currencies, 3D Hero, 4 Glossy Buttons!)
+# ---------------------------------------------------------------------------
 func _build_home_page(parent: Control) -> void:
 	page_home = Control.new()
 	page_home.set_anchors_preset(Control.PRESET_FULL_RECT)
 	page_home.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(page_home)
 
+	# Top bar: Logo + Title on left, Currency Dashboard on right
 	var top_bar := HBoxContainer.new()
 	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_bar.offset_left = 18
-	top_bar.offset_top = 44
-	top_bar.offset_right = -18
-	top_bar.offset_bottom = 98
-	top_bar.add_theme_constant_override("separation", 10)
+	top_bar.offset_left = 14
+	top_bar.offset_top = 40
+	top_bar.offset_right = -14
+	top_bar.offset_bottom = 114
+	top_bar.add_theme_constant_override("separation", 8)
 	page_home.add_child(top_bar)
 
-	var coin_pill: Dictionary = _make_pill("★ 0", Color(1.0, 0.84, 0.22), 20, 108.0)
-	home_coins_label = coin_pill["label"]
-	top_bar.add_child(coin_pill["panel"])
+	var brand_box := HBoxContainer.new()
+	brand_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brand_box.add_theme_constant_override("separation", 8)
+	if tex_logo != null:
+		var logo_holder := PanelContainer.new()
+		logo_holder.custom_minimum_size = Vector2(62, 62)
+		logo_holder.add_theme_stylebox_override("panel", _make_style(Color(0.10, 0.08, 0.05), Color(1.0, 0.80, 0.22), 14, 2, 3, true))
+		var lr := TextureRect.new()
+		lr.texture = tex_logo
+		lr.custom_minimum_size = Vector2(54, 54)
+		lr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		lr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		logo_holder.add_child(lr)
+		brand_box.add_child(logo_holder)
+	var title_v := VBoxContainer.new()
+	title_v.add_theme_constant_override("separation", 0)
+	title_v.add_child(_make_label("INSTA RUN", 24, Color(1.0, 0.82, 0.22), HORIZONTAL_ALIGNMENT_LEFT, false))
+	title_v.add_child(_make_label("ADVENTURE", 15, Color(0.96, 0.94, 0.84), HORIZONTAL_ALIGNMENT_LEFT, false))
+	brand_box.add_child(title_v)
+	top_bar.add_child(brand_box)
 
-	var best_pill: Dictionary = _make_pill("BEST 0", Color(0.24, 0.92, 0.72), 20, 130.0)
-	home_best_label = best_pill["label"]
-	(best_pill["panel"] as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_bar.add_child(best_pill["panel"])
+	var curr: Dictionary = _make_currency_bar()
+	home_coins_label = curr["coins"]
+	home_diamonds_label = curr["diamonds"]
+	top_bar.add_child(curr["box"])
 
-	var quick_set := Button.new()
-	quick_set.text = "SET"
-	quick_set.custom_minimum_size = Vector2(72, 50)
-	_style_button(quick_set, Color(0.09, 0.12, 0.18, 0.88), Color(0.95, 0.72, 0.25, 0.65), Color(1.0, 0.92, 0.72), 18, 14)
-	quick_set.pressed.connect(func() -> void:
-		AudioManager.play_click()
-		open_settings_pressed.emit()
-	)
-	top_bar.add_child(quick_set)
+	# Best score & world status subtle pill
+	var sub_bar := HBoxContainer.new()
+	sub_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	sub_bar.offset_left = 16
+	sub_bar.offset_top = 120
+	sub_bar.offset_right = -16
+	sub_bar.offset_bottom = 160
+	sub_bar.add_theme_constant_override("separation", 8)
+	page_home.add_child(sub_bar)
 
-	var title_box := VBoxContainer.new()
-	title_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	title_box.offset_left = 24
-	title_box.offset_top = 116
-	title_box.offset_right = -24
-	title_box.offset_bottom = 256
-	title_box.add_theme_constant_override("separation", 6)
-	page_home.add_child(title_box)
+	var best_p: Dictionary = _make_pill("👑 BEST 0", Color(1.0, 0.86, 0.30), 16, 140.0)
+	home_best_label = best_p["label"]
+	sub_bar.add_child(best_p["panel"])
 
-	title_box.add_child(_make_label("TEMPLE RUN 2", 46, Color(1.0, 0.78, 0.20), HORIZONTAL_ALIGNMENT_CENTER))
-	title_box.add_child(_make_label("ANCIENT CRYSTAL REALM", 18, Color(0.96, 0.90, 0.76), HORIZONTAL_ALIGNMENT_CENTER))
-	home_status_label = _make_label("Loading 3D Temple World... 0%", 15, Color(0.24, 0.92, 0.98), HORIZONTAL_ALIGNMENT_CENTER)
-	title_box.add_child(home_status_label)
+	var stat_p: Dictionary = _make_pill("Temple World Ready", Color(0.32, 0.94, 0.82), 14, 180.0)
+	home_status_label = stat_p["label"]
+	(stat_p["panel"] as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sub_bar.add_child(stat_p["panel"])
 
-	# Bottom action dock with Loading Progress Bar + Gated Play Button
-	var dock := PanelContainer.new()
-	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	dock.offset_left = 20
-	dock.offset_right = -20
-	dock.offset_top = -254
-	dock.offset_bottom = -32
-	dock.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.07, 0.12, 0.88), Color(0.95, 0.72, 0.22, 0.55), 24, 2, 18))
-	page_home.add_child(dock)
-
-	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 12)
-	dock.add_child(dv)
-
-	home_load_bar = ProgressBar.new()
-	home_load_bar.min_value = 0.0
-	home_load_bar.max_value = 100.0
-	home_load_bar.value = 0.0
-	home_load_bar.show_percentage = false
-	home_load_bar.custom_minimum_size = Vector2(0, 14)
-	home_load_bar.add_theme_stylebox_override("background", _make_style(Color(0.10, 0.14, 0.22), Color(0.24, 0.34, 0.48), 8, 1, 2))
-	home_load_bar.add_theme_stylebox_override("fill", _make_style(Color(0.96, 0.64, 0.12), Color(1.0, 0.88, 0.42), 7, 0, 0))
-	dv.add_child(home_load_bar)
+	# Right-Side 4 Large Colorful Glossy 3D Buttons (PLAY Green, SHOP Orange, SETTINGS Purple, MORE Blue!)
+	var right_menu := VBoxContainer.new()
+	right_menu.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	right_menu.offset_left = -250
+	right_menu.offset_right = -18
+	right_menu.offset_top = -120
+	right_menu.offset_bottom = 220
+	right_menu.add_theme_constant_override("separation", 14)
+	page_home.add_child(right_menu)
 
 	home_play_btn = Button.new()
-	home_play_btn.text = "LOADING WORLD... 0%"
-	home_play_btn.disabled = true
-	home_play_btn.custom_minimum_size = Vector2(0, 72)
-	_style_button(home_play_btn, Color(0.92, 0.56, 0.10), Color(1.0, 0.88, 0.42), Color(0.06, 0.04, 0.02), 26, 18)
+	home_play_btn.text = "▶  PLAY"
+	home_play_btn.custom_minimum_size = Vector2(228, 72)
+	_style_button(home_play_btn, Color(0.12, 0.72, 0.26), Color(0.62, 1.0, 0.56), Color.WHITE, 26, 20)
 	home_play_btn.pressed.connect(func() -> void:
 		if not _world_ready:
 			return
 		AudioManager.play_click()
 		play_pressed.emit()
 	)
-	dv.add_child(home_play_btn)
+	right_menu.add_child(home_play_btn)
 
-	var sub_row := HBoxContainer.new()
-	sub_row.add_theme_constant_override("separation", 12)
-	dv.add_child(sub_row)
-
-	var char_btn := Button.new()
-	char_btn.text = "CHARACTERS"
-	char_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	char_btn.custom_minimum_size = Vector2(0, 56)
-	_style_button(char_btn, Color(0.09, 0.24, 0.30, 0.95), Color(0.18, 0.84, 0.94, 0.85), Color(0.92, 0.98, 1.0), 19, 16)
-	char_btn.pressed.connect(func() -> void:
+	var shop_btn := Button.new()
+	shop_btn.text = "🛒  SHOP"
+	shop_btn.custom_minimum_size = Vector2(228, 64)
+	_style_button(shop_btn, Color(0.94, 0.48, 0.08), Color(1.0, 0.82, 0.36), Color.WHITE, 22, 18)
+	shop_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
-		open_characters_pressed.emit()
+		open_shop_pressed.emit()
 	)
-	sub_row.add_child(char_btn)
+	right_menu.add_child(shop_btn)
 
 	var set_btn := Button.new()
-	set_btn.text = "SETTINGS"
-	set_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	set_btn.custom_minimum_size = Vector2(0, 56)
-	_style_button(set_btn, Color(0.14, 0.16, 0.22, 0.95), Color(0.86, 0.68, 0.32, 0.75), Color(0.98, 0.94, 0.86), 19, 16)
+	set_btn.text = "⚙  SETTINGS"
+	set_btn.custom_minimum_size = Vector2(228, 64)
+	_style_button(set_btn, Color(0.50, 0.22, 0.82), Color(0.84, 0.64, 1.0), Color.WHITE, 21, 18)
 	set_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		open_settings_pressed.emit()
 	)
-	sub_row.add_child(set_btn)
+	right_menu.add_child(set_btn)
 
+	var more_btn := Button.new()
+	more_btn.text = "❖  MORE"
+	more_btn.custom_minimum_size = Vector2(228, 64)
+	_style_button(more_btn, Color(0.12, 0.46, 0.88), Color(0.54, 0.86, 1.0), Color.WHITE, 22, 18)
+	more_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		open_more_pressed.emit()
+	)
+	right_menu.add_child(more_btn)
+
+	# Bottom Quick-Navigation Bar (HEROES | UPGRADE | PROFILE)
+	var bottom_dock := PanelContainer.new()
+	bottom_dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom_dock.offset_left = 18
+	bottom_dock.offset_right = -18
+	bottom_dock.offset_top = -104
+	bottom_dock.offset_bottom = -26
+	bottom_dock.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.15, 0.88), Color(1.0, 0.78, 0.22, 0.75), 20, 2, 10, true))
+	page_home.add_child(bottom_dock)
+
+	var b_row := HBoxContainer.new()
+	b_row.add_theme_constant_override("separation", 10)
+	bottom_dock.add_child(b_row)
+
+	var hero_btn := Button.new()
+	hero_btn.text = "🦸 HEROES"
+	hero_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero_btn.custom_minimum_size = Vector2(0, 54)
+	_style_button(hero_btn, Color(0.12, 0.26, 0.38), Color(0.32, 0.88, 1.0), Color.WHITE, 18, 14)
+	hero_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		open_characters_pressed.emit()
+	)
+	b_row.add_child(hero_btn)
+
+	var upg_btn := Button.new()
+	upg_btn.text = "⬆ UPGRADE"
+	upg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upg_btn.custom_minimum_size = Vector2(0, 54)
+	_style_button(upg_btn, Color(0.18, 0.34, 0.14), Color(0.46, 0.96, 0.44), Color.WHITE, 18, 14)
+	upg_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		open_upgrade_pressed.emit()
+	)
+	b_row.add_child(upg_btn)
+
+	var prof_btn := Button.new()
+	prof_btn.text = "🏆 PROFILE"
+	prof_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prof_btn.custom_minimum_size = Vector2(0, 54)
+	_style_button(prof_btn, Color(0.34, 0.22, 0.08), Color(1.0, 0.82, 0.28), Color.WHITE, 18, 14)
+	prof_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		open_profile_pressed.emit()
+	)
+	b_row.add_child(prof_btn)
+
+# ---------------------------------------------------------------------------
+# 4. GAME MODE SELECTION SCREEN ("SELECT MODE": Temple / Jungle / Sky)
+# ---------------------------------------------------------------------------
+func _build_mode_select_page(parent: Control) -> void:
+	page_mode_select = Control.new()
+	page_mode_select.set_anchors_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(page_mode_select)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.03, 0.05, 0.10, 0.65)
+	page_mode_select.add_child(dim)
+
+	var top := HBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 16
+	top.offset_top = 44
+	top.offset_right = -16
+	top.offset_bottom = 98
+	top.add_theme_constant_override("separation", 10)
+	page_mode_select.add_child(top)
+
+	var back_btn := Button.new()
+	back_btn.text = "◀ BACK"
+	back_btn.custom_minimum_size = Vector2(106, 48)
+	_style_button(back_btn, Color(0.14, 0.18, 0.28), Color(0.75, 0.82, 0.94), Color.WHITE, 17, 14)
+	back_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		back_to_home_pressed.emit()
+	)
+	top.add_child(back_btn)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(spacer)
+
+	var curr: Dictionary = _make_currency_bar()
+	mode_coins_label = curr["coins"]
+	mode_diamonds_label = curr["diamonds"]
+	top.add_child(curr["box"])
+
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.offset_left = -316
+	box.offset_right = 316
+	box.offset_top = -350
+	box.offset_bottom = 380
+	box.add_theme_constant_override("separation", 18)
+	page_mode_select.add_child(box)
+
+	box.add_child(_make_label("SELECT MODE", 38, Color(1.0, 0.84, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
+
+	var modes: Array[Dictionary] = [
+		{"id": 0, "title": "🏛  TEMPLE RUN", "desc": "Ancient Golden Temple • Sunrise Ruins • Hindu Mandirs", "bg": Color(0.28, 0.19, 0.06, 0.94), "border": Color(1.0, 0.80, 0.22)},
+		{"id": 1, "title": "🌿  JUNGLE RUN", "desc": "Dense Emerald Forest • Wild Bamboo & Ancient Trees", "bg": Color(0.08, 0.26, 0.14, 0.94), "border": Color(0.26, 0.94, 0.44)},
+		{"id": 2, "title": "☁  SKY RUN", "desc": "Celestial Floating Pathway • Bright Azure Horizon", "bg": Color(0.08, 0.20, 0.36, 0.94), "border": Color(0.32, 0.84, 1.0)}
+	]
+	_mode_cards.clear()
+	for m: Dictionary in modes:
+		var mid: int = int(m["id"])
+		var card_btn := Button.new()
+		card_btn.text = "%s\n%s" % [String(m["title"]), String(m["desc"])]
+		card_btn.custom_minimum_size = Vector2(0, 134)
+		_style_button(card_btn, m["bg"], m["border"], Color.WHITE, 21, 22)
+		card_btn.pressed.connect(func() -> void:
+			AudioManager.play_click()
+			_selected_mode_id = mid
+			_refresh_mode_cards()
+		)
+		box.add_child(card_btn)
+		_mode_cards.append(card_btn)
+
+	var play_mode_btn := Button.new()
+	play_mode_btn.text = "▶  PLAY ADVENTURE"
+	play_mode_btn.custom_minimum_size = Vector2(0, 74)
+	_style_button(play_mode_btn, Color(0.14, 0.74, 0.28), Color(0.62, 1.0, 0.56), Color.WHITE, 26, 20)
+	play_mode_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		mode_selected_play.emit(_selected_mode_id)
+	)
+	box.add_child(play_mode_btn)
+
+func _refresh_mode_cards() -> void:
+	var colors: Array[Array] = [
+		[Color(0.28, 0.19, 0.06, 0.94), Color(1.0, 0.80, 0.22)],
+		[Color(0.08, 0.26, 0.14, 0.94), Color(0.26, 0.94, 0.44)],
+		[Color(0.08, 0.20, 0.36, 0.94), Color(0.32, 0.84, 1.0)]
+	]
+	for i: int in range(_mode_cards.size()):
+		var bg: Color = colors[i][0]
+		var bd: Color = colors[i][1]
+		if i == _selected_mode_id:
+			_style_button(_mode_cards[i], bg.lightened(0.14), Color(1.0, 0.94, 0.44), Color(1.0, 0.98, 0.82), 22, 22)
+		else:
+			_style_button(_mode_cards[i], bg.darkened(0.18), bd.darkened(0.25), Color(0.84, 0.90, 0.96), 20, 22)
+
+# ---------------------------------------------------------------------------
+# 5. 3D CHARACTER SELECTION SCREEN (Glowing Golden Platform + Yellow Arrows!)
+# ---------------------------------------------------------------------------
 func _build_characters_page(parent: Control) -> void:
 	page_characters = Control.new()
 	page_characters.set_anchors_preset(Control.PRESET_FULL_RECT)
 	page_characters.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(page_characters)
 
-	var header := PanelContainer.new()
-	header.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	header.offset_left = 22
-	header.offset_top = 48
-	header.offset_right = -22
-	header.offset_bottom = 178
-	header.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.13, 0.84), Color(0.20, 0.84, 0.94, 0.55), 20, 2, 16))
-	page_characters.add_child(header)
+	var top := HBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 16
+	top.offset_top = 44
+	top.offset_right = -16
+	top.offset_bottom = 98
+	top.add_theme_constant_override("separation", 10)
+	page_characters.add_child(top)
 
-	var hv := VBoxContainer.new()
-	hv.add_theme_constant_override("separation", 4)
-	header.add_child(hv)
+	var back_btn := Button.new()
+	back_btn.text = "◀ HOME"
+	back_btn.custom_minimum_size = Vector2(106, 48)
+	_style_button(back_btn, Color(0.14, 0.18, 0.28), Color(0.76, 0.82, 0.94), Color.WHITE, 17, 14)
+	back_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		back_to_home_pressed.emit()
+	)
+	top.add_child(back_btn)
 
-	hv.add_child(_make_label("SELECT HERO", 16, Color(0.24, 0.86, 0.96), HORIZONTAL_ALIGNMENT_CENTER))
-	char_title_label = _make_label("Explorer", 34, Color(1.0, 0.82, 0.26), HORIZONTAL_ALIGNMENT_CENTER)
-	hv.add_child(char_title_label)
-	char_sub_label = _make_label("Temple Adventurer • 3D Rigged", 17, Color(0.86, 0.90, 0.96), HORIZONTAL_ALIGNMENT_CENTER)
-	hv.add_child(char_sub_label)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(spacer)
 
+	var curr: Dictionary = _make_currency_bar()
+	char_coins_label = curr["coins"]
+	char_diamonds_label = curr["diamonds"]
+	top.add_child(curr["box"])
+
+	# Large Yellow Left & Right Navigation Arrows
+	var prev_btn := Button.new()
+	prev_btn.text = "◀"
+	prev_btn.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	prev_btn.offset_left = 16
+	prev_btn.offset_right = 88
+	prev_btn.offset_top = -54
+	prev_btn.offset_bottom = 34
+	_style_button(prev_btn, Color(0.96, 0.74, 0.10), Color(1.0, 0.94, 0.56), Color(0.12, 0.08, 0.02), 34, 22)
+	prev_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		_cycle_character(-1)
+	)
+	page_characters.add_child(prev_btn)
+
+	var next_btn := Button.new()
+	next_btn.text = "▶"
+	next_btn.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	next_btn.offset_left = -88
+	next_btn.offset_right = -16
+	next_btn.offset_top = -54
+	next_btn.offset_bottom = 34
+	_style_button(next_btn, Color(0.96, 0.74, 0.10), Color(1.0, 0.94, 0.56), Color(0.12, 0.08, 0.02), 34, 22)
+	next_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		_cycle_character(1)
+	)
+	page_characters.add_child(next_btn)
+
+	# Bottom Hero Nameplate + Character Cards + Upgrade & Play
 	var dock := PanelContainer.new()
 	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	dock.offset_left = 20
-	dock.offset_right = -20
-	dock.offset_top = -275
-	dock.offset_bottom = -32
-	dock.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.07, 0.12, 0.90), Color(0.95, 0.72, 0.24, 0.55), 24, 2, 18))
+	dock.offset_left = 18
+	dock.offset_right = -18
+	dock.offset_top = -316
+	dock.offset_bottom = -26
+	dock.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.15, 0.90), Color(1.0, 0.78, 0.22), 24, 2, 16, true))
 	page_characters.add_child(dock)
 
 	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 14)
+	dv.add_theme_constant_override("separation", 10)
 	dock.add_child(dv)
 
+	char_name_label = _make_label("EXPLORER", 30, Color(1.0, 0.86, 0.28), HORIZONTAL_ALIGNMENT_CENTER)
+	dv.add_child(char_name_label)
+	char_sub_label = _make_label("Temple Adventurer • 3D Rigged Hero", 16, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_CENTER)
+	dv.add_child(char_sub_label)
+
 	var cards_row := HBoxContainer.new()
-	cards_row.name = "CardsRow"
 	cards_row.add_theme_constant_override("separation", 10)
 	dv.add_child(cards_row)
 
@@ -287,8 +744,8 @@ func _build_characters_page(parent: Control) -> void:
 		var btn := Button.new()
 		btn.text = String(item["label"])
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 92)
-		_style_button(btn, Color(0.10, 0.13, 0.20), Color(0.45, 0.52, 0.64), Color(0.94, 0.96, 1.0), 18, 16)
+		btn.custom_minimum_size = Vector2(0, 82)
+		_style_button(btn, Color(0.10, 0.13, 0.20), Color(0.45, 0.52, 0.64), Color.WHITE, 17, 16)
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_click()
 			_selected_char_id = cid
@@ -298,34 +755,500 @@ func _build_characters_page(parent: Control) -> void:
 		cards_row.add_child(btn)
 		_char_buttons[cid] = btn
 
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 12)
-	dv.add_child(actions)
+	var acts := HBoxContainer.new()
+	acts.add_theme_constant_override("separation", 12)
+	dv.add_child(acts)
 
-	var back_btn := Button.new()
-	back_btn.text = "HOME"
-	back_btn.custom_minimum_size = Vector2(126, 64)
-	_style_button(back_btn, Color(0.14, 0.16, 0.22), Color(0.60, 0.64, 0.72), Color(0.94, 0.96, 1.0), 20, 16)
-	back_btn.pressed.connect(func() -> void:
+	var upg_btn := Button.new()
+	upg_btn.text = "⬆ UPGRADE"
+	upg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upg_btn.custom_minimum_size = Vector2(0, 62)
+	_style_button(upg_btn, Color(0.16, 0.52, 0.90), Color(0.56, 0.88, 1.0), Color.WHITE, 20, 16)
+	upg_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
-		back_to_home_pressed.emit()
+		open_upgrade_pressed.emit()
 	)
-	actions.add_child(back_btn)
+	acts.add_child(upg_btn)
 
-	char_play_btn = Button.new()
-	char_play_btn.text = "LOADING... 0%"
-	char_play_btn.disabled = true
-	char_play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	char_play_btn.custom_minimum_size = Vector2(0, 64)
-	_style_button(char_play_btn, Color(0.92, 0.56, 0.10), Color(1.0, 0.88, 0.42), Color(0.06, 0.04, 0.02), 22, 16)
-	char_play_btn.pressed.connect(func() -> void:
+	var play_btn := Button.new()
+	play_btn.text = "▶ PLAY"
+	play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	play_btn.custom_minimum_size = Vector2(0, 62)
+	_style_button(play_btn, Color(0.14, 0.72, 0.26), Color(0.62, 1.0, 0.56), Color.WHITE, 22, 16)
+	play_btn.pressed.connect(func() -> void:
 		if not _world_ready:
 			return
 		AudioManager.play_click()
 		play_pressed.emit()
 	)
-	actions.add_child(char_play_btn)
+	acts.add_child(play_btn)
 
+func _cycle_character(step: int) -> void:
+	var idx: int = _char_order.find(_selected_char_id)
+	if idx == -1:
+		idx = 0
+	idx = (idx + step + _char_order.size()) % _char_order.size()
+	_selected_char_id = _char_order[idx]
+	_refresh_character_buttons()
+	character_selected.emit(_selected_char_id)
+
+# ---------------------------------------------------------------------------
+# 6. CHARACTER UPGRADE SCREEN (Health ♥ / Speed ⚡ / Defense 🛡 + 500 Coins!)
+# ---------------------------------------------------------------------------
+func _build_upgrade_page(parent: Control) -> void:
+	page_upgrade = Control.new()
+	page_upgrade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	page_upgrade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(page_upgrade)
+
+	var top := HBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 16
+	top.offset_top = 44
+	top.offset_right = -16
+	top.offset_bottom = 98
+	top.add_theme_constant_override("separation", 10)
+	page_upgrade.add_child(top)
+
+	var back_btn := Button.new()
+	back_btn.text = "◀ BACK"
+	back_btn.custom_minimum_size = Vector2(106, 48)
+	_style_button(back_btn, Color(0.14, 0.18, 0.28), Color(0.76, 0.82, 0.94), Color.WHITE, 17, 14)
+	back_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		back_to_home_pressed.emit()
+	)
+	top.add_child(back_btn)
+
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(sp)
+
+	var coin_p: Dictionary = _make_pill("🪙 1250", Color(1.0, 0.86, 0.26), 19, 136.0)
+	upg_coins_label = coin_p["label"]
+	top.add_child(coin_p["panel"])
+
+	# Dark Metallic Upgrade Dashboard Panel at bottom
+	var dash := PanelContainer.new()
+	dash.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	dash.offset_left = 18
+	dash.offset_right = -18
+	dash.offset_top = -416
+	dash.offset_bottom = -26
+	dash.add_theme_stylebox_override("panel", _make_style(Color(0.07, 0.10, 0.17, 0.94), Color(1.0, 0.78, 0.22), 24, 3, 18, true))
+	page_upgrade.add_child(dash)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	dash.add_child(v)
+
+	var hdr := HBoxContainer.new()
+	upg_hero_label = _make_label("EXPLORER UPGRADE", 24, Color(1.0, 0.86, 0.26), HORIZONTAL_ALIGNMENT_LEFT)
+	upg_hero_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(upg_hero_label)
+	upg_level_label = _make_label("Lv. 1 → Lv. 2", 18, Color(0.36, 0.96, 0.56), HORIZONTAL_ALIGNMENT_RIGHT, false)
+	hdr.add_child(upg_level_label)
+	v.add_child(hdr)
+
+	# Health Row (Red Heart + Green Progress Bar)
+	var h_row := _make_stat_upgrade_row("❤ HEALTH (Score & Revive)", Color(0.98, 0.28, 0.34), "health")
+	upg_health_lbl = h_row["lvl"]
+	upg_health_bar = h_row["bar"]
+	v.add_child(h_row["box"])
+
+	# Speed Row (Yellow Lightning + Green Progress Bar)
+	var s_row := _make_stat_upgrade_row("⚡ SPEED (Magnet & Boost)", Color(1.0, 0.86, 0.20), "speed")
+	upg_speed_lbl = s_row["lvl"]
+	upg_speed_bar = s_row["bar"]
+	v.add_child(s_row["box"])
+
+	# Defense Row (Blue Shield + Green Progress Bar)
+	var d_row := _make_stat_upgrade_row("🛡 DEFENSE (Shield Duration)", Color(0.32, 0.78, 1.0), "defense")
+	upg_defense_lbl = d_row["lvl"]
+	upg_defense_bar = d_row["bar"]
+	v.add_child(d_row["box"])
+
+	var main_upg_btn := Button.new()
+	main_upg_btn.text = "⬆  UPGRADE HERO  (🪙 500 COINS)"
+	main_upg_btn.custom_minimum_size = Vector2(0, 68)
+	_style_button(main_upg_btn, Color(0.14, 0.72, 0.26), Color(0.62, 1.0, 0.56), Color.WHITE, 21, 18)
+	main_upg_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		upgrade_hero_pressed.emit("auto")
+	)
+	v.add_child(main_upg_btn)
+
+func _make_stat_upgrade_row(title: String, col: Color, stat_key: String) -> Dictionary:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	var top_r := HBoxContainer.new()
+	var t_lbl := _make_label(title, 16, col, HORIZONTAL_ALIGNMENT_LEFT, false)
+	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_r.add_child(t_lbl)
+	var lvl_lbl := _make_label("Lv. 1/10", 15, Color(0.92, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT, false)
+	top_r.add_child(lvl_lbl)
+	var plus_b := Button.new()
+	plus_b.text = "+500"
+	plus_b.custom_minimum_size = Vector2(72, 32)
+	_style_button(plus_b, Color(0.12, 0.42, 0.22), Color(0.42, 0.96, 0.52), Color.WHITE, 14, 10)
+	plus_b.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		upgrade_hero_pressed.emit(stat_key)
+	)
+	top_r.add_child(plus_b)
+	box.add_child(top_r)
+	var bar := _make_progress_bar(Color(0.22, 0.86, 0.36), 16.0)
+	box.add_child(bar)
+	return {"box": box, "lvl": lvl_lbl, "bar": bar}
+
+# ---------------------------------------------------------------------------
+# 7. IN-GAME SHOP SCREEN (Characters / Skins / Weapons / Coins)
+# ---------------------------------------------------------------------------
+func _build_shop_page(parent: Control) -> void:
+	page_shop = Control.new()
+	page_shop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(page_shop)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.03, 0.05, 0.11, 0.78)
+	page_shop.add_child(dim)
+
+	var wrap := VBoxContainer.new()
+	wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wrap.offset_left = 18
+	wrap.offset_top = 44
+	wrap.offset_right = -18
+	wrap.offset_bottom = -28
+	wrap.add_theme_constant_override("separation", 14)
+	page_shop.add_child(wrap)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	var back_btn := Button.new()
+	back_btn.text = "◀"
+	back_btn.custom_minimum_size = Vector2(54, 48)
+	_style_button(back_btn, Color(0.14, 0.18, 0.28), Color(0.76, 0.82, 0.94), Color.WHITE, 22, 14)
+	back_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		back_to_home_pressed.emit()
+	)
+	top.add_child(back_btn)
+	var ttl := _make_label("SHOP", 28, Color(1.0, 0.84, 0.24), HORIZONTAL_ALIGNMENT_LEFT, false)
+	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(ttl)
+	var curr: Dictionary = _make_currency_bar()
+	shop_coins_label = curr["coins"]
+	shop_diamonds_label = curr["diamonds"]
+	top.add_child(curr["box"])
+	wrap.add_child(top)
+
+	# Category Tabs with Yellow Active Highlight
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 8)
+	var tabs: Array[String] = ["CHARACTERS", "SKINS", "WEAPONS", "COINS"]
+	_shop_tab_btns.clear()
+	for ti: int in range(tabs.size()):
+		var tb := Button.new()
+		tb.text = tabs[ti]
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(0, 50)
+		var tab_i: int = ti
+		tb.pressed.connect(func() -> void:
+			AudioManager.play_click()
+			_shop_active_tab = tab_i
+			_rebuild_shop_cards()
+		)
+		tab_row.add_child(tb)
+		_shop_tab_btns.append(tb)
+	wrap.add_child(tab_row)
+
+	var grid_panel := PanelContainer.new()
+	grid_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid_panel.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.15, 0.88), Color(1.0, 0.78, 0.22, 0.70), 22, 2, 16, true))
+	wrap.add_child(grid_panel)
+
+	_shop_grid = GridContainer.new()
+	_shop_grid.columns = 2
+	_shop_grid.add_theme_constant_override("h_separation", 14)
+	_shop_grid.add_theme_constant_override("v_separation", 14)
+	grid_panel.add_child(_shop_grid)
+
+func _get_shop_items_for_tab(tab_idx: int) -> Array[Dictionary]:
+	match tab_idx:
+		0:
+			return [
+				{"id": "char_explorer", "name": "Explorer Hero", "desc": "Classic Temple Runner", "cost": 0, "curr": "coins"},
+				{"id": "char_soldier", "name": "Tactical Soldier", "desc": "Armored Commando", "cost": 800, "curr": "coins"},
+				{"id": "char_werewolf", "name": "Shadow Werewolf", "desc": "Feral Night Runner", "cost": 1500, "curr": "coins"},
+				{"id": "char_gold_hero", "name": "Royal Champion", "desc": "VIP Explorer Badge", "cost": 35, "curr": "diamonds"}
+			]
+		1:
+			return [
+				{"id": "skin_classic", "name": "Adventure Leather", "desc": "Original Hero Jacket", "cost": 0, "curr": "coins"},
+				{"id": "skin_temple_gold", "name": "Golden Temple Aura", "desc": "Radiant Relic Shine", "cost": 600, "curr": "coins"},
+				{"id": "skin_jungle_jade", "name": "Emerald Ranger", "desc": "Forest Spirit Style", "cost": 900, "curr": "coins"},
+				{"id": "skin_sky_nova", "name": "Sky Legend Aura", "desc": "Celestial Trail FX", "cost": 25, "curr": "diamonds"}
+			]
+		2:
+			return [
+				{"id": "weapon_none", "name": "Standard Pack", "desc": "Balanced Adventure Gear", "cost": 0, "curr": "coins"},
+				{"id": "weapon_shield_start", "name": "Aegis Start Shield", "desc": "Begin Every Run w/ Shield", "cost": 750, "curr": "coins"},
+				{"id": "weapon_magnet_start", "name": "Golden Magnet Charm", "desc": "Begin Every Run w/ Magnet", "cost": 850, "curr": "coins"},
+				{"id": "weapon_coin_boost", "name": "2X Relic Multiplier", "desc": "Double Coins Collected!", "cost": 30, "curr": "diamonds"}
+			]
+		_:
+			return [
+				{"id": "pack_free", "name": "Adventure Gift", "desc": "+250 Coins & +10 Gems", "cost": 0, "curr": "free_bonus"},
+				{"id": "pack_1000", "name": "1,000 Gold Coins", "desc": "Exchange 15 Diamonds", "cost": 15, "curr": "coins_pack"},
+				{"id": "pack_3000", "name": "3,000 Gold Coins", "desc": "Exchange 35 Diamonds", "cost": 35, "curr": "coins_pack"},
+				{"id": "pack_vip", "name": "Hero Supply Box", "desc": "+250 Coins & +10 Gems", "cost": 0, "curr": "free_bonus"}
+			]
+
+func _rebuild_shop_cards() -> void:
+	for ti: int in range(_shop_tab_btns.size()):
+		if ti == _shop_active_tab:
+			_style_button(_shop_tab_btns[ti], Color(0.96, 0.74, 0.12), Color(1.0, 0.94, 0.54), Color(0.10, 0.06, 0.02), 15, 14)
+		else:
+			_style_button(_shop_tab_btns[ti], Color(0.10, 0.14, 0.24), Color(0.36, 0.46, 0.62), Color(0.88, 0.92, 0.98), 14, 14)
+
+	for ch: Node in _shop_grid.get_children():
+		_shop_grid.remove_child(ch)
+		ch.queue_free()
+
+	for item: Dictionary in _get_shop_items_for_tab(_shop_active_tab):
+		var iid: String = String(item["id"])
+		var cost: int = int(item["cost"])
+		var curr: String = String(item["curr"])
+		var is_owned: bool = bool(_shop_owned.get(iid, false))
+		var is_equipped: bool = (
+			iid == _shop_eq_skin or iid == _shop_eq_weapon or iid == ("char_" + _shop_eq_char)
+		)
+
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var border_col: Color = Color(1.0, 0.84, 0.22) if is_equipped else Color(0.86, 0.66, 0.22, 0.75)
+		card.add_theme_stylebox_override("panel", _make_style(Color(0.08, 0.12, 0.22, 0.94), border_col, 18, 2, 14, true))
+
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 8)
+		card.add_child(cv)
+
+		cv.add_child(_make_label(String(item["name"]), 19, Color(1.0, 0.88, 0.36), HORIZONTAL_ALIGNMENT_CENTER))
+		var d_lbl := _make_label(String(item["desc"]), 14, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_CENTER)
+		d_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		cv.add_child(d_lbl)
+
+		var buy_btn := Button.new()
+		buy_btn.custom_minimum_size = Vector2(0, 50)
+		if curr == "free_bonus":
+			buy_btn.text = "🎁 CLAIM FREE"
+			_style_button(buy_btn, Color(0.14, 0.72, 0.28), Color(0.60, 1.0, 0.56), Color.WHITE, 16, 14)
+		elif curr == "coins_pack":
+			buy_btn.text = "💎 %d" % cost
+			_style_button(buy_btn, Color(0.14, 0.52, 0.90), Color(0.56, 0.88, 1.0), Color.WHITE, 17, 14)
+		elif is_equipped:
+			buy_btn.text = "✓ EQUIPPED"
+			_style_button(buy_btn, Color(0.14, 0.42, 0.24), Color(0.46, 0.98, 0.56), Color.WHITE, 16, 14)
+		elif is_owned:
+			buy_btn.text = "EQUIP"
+			_style_button(buy_btn, Color(0.14, 0.46, 0.84), Color(0.52, 0.86, 1.0), Color.WHITE, 16, 14)
+		else:
+			buy_btn.text = ("🪙 %d" % cost) if curr == "coins" else ("💎 %d" % cost)
+			_style_button(buy_btn, Color(0.94, 0.50, 0.08), Color(1.0, 0.86, 0.36), Color.WHITE, 17, 14)
+
+		buy_btn.pressed.connect(func() -> void:
+			shop_buy_item.emit(iid, cost, curr)
+		)
+		cv.add_child(buy_btn)
+		_shop_grid.add_child(card)
+
+# ---------------------------------------------------------------------------
+# 8. PROFILE & LEADERBOARD SCREEN
+# ---------------------------------------------------------------------------
+func _build_profile_page(parent: Control) -> void:
+	page_profile = Control.new()
+	page_profile.set_anchors_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(page_profile)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.03, 0.05, 0.11, 0.78)
+	page_profile.add_child(dim)
+
+	var wrap := VBoxContainer.new()
+	wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wrap.offset_left = 18
+	wrap.offset_top = 44
+	wrap.offset_right = -18
+	wrap.offset_bottom = -28
+	wrap.add_theme_constant_override("separation", 14)
+	page_profile.add_child(wrap)
+
+	var top := HBoxContainer.new()
+	var back_btn := Button.new()
+	back_btn.text = "◀ HOME"
+	back_btn.custom_minimum_size = Vector2(106, 48)
+	_style_button(back_btn, Color(0.14, 0.18, 0.28), Color(0.76, 0.82, 0.94), Color.WHITE, 17, 14)
+	back_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		back_to_home_pressed.emit()
+	)
+	top.add_child(back_btn)
+	var ttl := _make_label("PROFILE & LEADERBOARD", 24, Color(1.0, 0.84, 0.24), HORIZONTAL_ALIGNMENT_CENTER, false)
+	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(ttl)
+	wrap.add_child(top)
+
+	# My Profile Panel
+	var prof_panel := PanelContainer.new()
+	prof_panel.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.10, 0.19, 0.92), Color(1.0, 0.78, 0.22), 22, 2, 16, true))
+	wrap.add_child(prof_panel)
+
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 10)
+	prof_panel.add_child(pv)
+
+	var ph := HBoxContainer.new()
+	ph.add_theme_constant_override("separation", 14)
+	if tex_logo != null:
+		var av := TextureRect.new()
+		av.texture = tex_logo
+		av.custom_minimum_size = Vector2(82, 82)
+		av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		ph.add_child(av)
+	var pinfo := VBoxContainer.new()
+	pinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prof_name_label = _make_label("Player123", 26, Color(1.0, 0.88, 0.36))
+	pinfo.add_child(prof_name_label)
+	prof_level_label = _make_label("Level 1 • XP 120 / 500", 17, Color(0.42, 0.94, 0.76))
+	pinfo.add_child(prof_level_label)
+	prof_xp_bar = _make_progress_bar(Color(0.24, 0.82, 1.0), 14.0)
+	pinfo.add_child(prof_xp_bar)
+	ph.add_child(pinfo)
+	pv.add_child(ph)
+
+	prof_stats_label = _make_label("Total Runs: 0  |  Best Score: 0  |  Gold Bank: 1250", 16, Color(0.90, 0.94, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+	pv.add_child(prof_stats_label)
+
+	# Leaderboard Panel
+	var lb_panel := PanelContainer.new()
+	lb_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lb_panel.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.10, 0.19, 0.92), Color(1.0, 0.78, 0.22), 22, 2, 16, true))
+	wrap.add_child(lb_panel)
+
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 10)
+	lb_panel.add_child(lv)
+	lv.add_child(_make_label("🏆  GLOBAL LEADERBOARD", 24, Color(1.0, 0.84, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
+	prof_lb_box = VBoxContainer.new()
+	prof_lb_box.add_theme_constant_override("separation", 8)
+	lv.add_child(prof_lb_box)
+
+# ---------------------------------------------------------------------------
+# 9. EXTRA FEATURES ("MORE") DASHBOARD
+# ---------------------------------------------------------------------------
+func _build_more_page(parent: Control) -> void:
+	page_more = Control.new()
+	page_more.set_anchors_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(page_more)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.03, 0.05, 0.11, 0.78)
+	page_more.add_child(dim)
+
+	var wrap := VBoxContainer.new()
+	wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wrap.offset_left = 18
+	wrap.offset_top = 44
+	wrap.offset_right = -18
+	wrap.offset_bottom = -28
+	wrap.add_theme_constant_override("separation", 14)
+	page_more.add_child(wrap)
+
+	var top := HBoxContainer.new()
+	var back_btn := Button.new()
+	back_btn.text = "◀ HOME"
+	back_btn.custom_minimum_size = Vector2(106, 48)
+	_style_button(back_btn, Color(0.14, 0.18, 0.28), Color(0.76, 0.82, 0.94), Color.WHITE, 17, 14)
+	back_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		back_to_home_pressed.emit()
+	)
+	top.add_child(back_btn)
+	var ttl := _make_label("EXTRA FEATURES", 26, Color(1.0, 0.84, 0.24), HORIZONTAL_ALIGNMENT_CENTER, false)
+	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(ttl)
+	wrap.add_child(top)
+
+	var panel := PanelContainer.new()
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.09, 0.18, 0.92), Color(1.0, 0.78, 0.22), 24, 2, 16, true))
+	wrap.add_child(panel)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	panel.add_child(v)
+
+	# 1. Daily Rewards (Interactive!)
+	more_daily_btn = Button.new()
+	more_daily_btn.text = "🎁  DAILY REWARDS  —  CLAIM +300 COINS & +15 💎"
+	more_daily_btn.custom_minimum_size = Vector2(0, 68)
+	_style_button(more_daily_btn, Color(0.14, 0.68, 0.26), Color(0.62, 1.0, 0.56), Color.WHITE, 18, 16)
+	more_daily_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		claim_daily_reward.emit()
+	)
+	v.add_child(more_daily_btn)
+
+	# 2. Missions & Challenges
+	var m_card := PanelContainer.new()
+	m_card.add_theme_stylebox_override("panel", _make_style(Color(0.10, 0.14, 0.24), Color(1.0, 0.78, 0.24, 0.65), 16, 2, 14, false))
+	more_missions_lbl = _make_label("🎯 MISSIONS & CHALLENGES\nRun 500m in a single adventure & collect Shield + Magnet!", 16, Color(0.94, 0.96, 1.0))
+	m_card.add_child(more_missions_lbl)
+	v.add_child(m_card)
+
+	# 3. Achievements
+	var a_card := PanelContainer.new()
+	a_card.add_theme_stylebox_override("panel", _make_style(Color(0.10, 0.14, 0.24), Color(0.38, 0.86, 1.0, 0.65), 16, 2, 14, false))
+	more_achieve_lbl = _make_label("🏅 ACHIEVEMENTS\nTemple Explorer • Coin Collector • Goblin Dodger", 16, Color(0.94, 0.96, 1.0))
+	a_card.add_child(more_achieve_lbl)
+	v.add_child(a_card)
+
+	# 4. Settings & Sound shortcut
+	var s_btn := Button.new()
+	s_btn.text = "⚙  SETTINGS & SOUND CONTROLS"
+	s_btn.custom_minimum_size = Vector2(0, 60)
+	_style_button(s_btn, Color(0.48, 0.22, 0.78), Color(0.84, 0.62, 1.0), Color.WHITE, 19, 16)
+	s_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		open_settings_pressed.emit()
+	)
+	v.add_child(s_btn)
+
+	# 5. Premium Membership
+	var vip_btn := Button.new()
+	vip_btn.text = "👑  VIP ADVENTURE PASS  (Open Shop)"
+	vip_btn.custom_minimum_size = Vector2(0, 60)
+	_style_button(vip_btn, Color(0.82, 0.50, 0.08), Color(1.0, 0.88, 0.38), Color.WHITE, 19, 16)
+	vip_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		open_shop_pressed.emit()
+	)
+	v.add_child(vip_btn)
+
+	# Red Bottom Banner
+	var banner := PanelContainer.new()
+	banner.add_theme_stylebox_override("panel", _make_style(Color(0.76, 0.10, 0.12), Color(1.0, 0.80, 0.22), 18, 2, 14, true))
+	banner.add_child(_make_label("🔥  Get Ready for the Ultimate Adventure!  🔥", 20, Color(1.0, 0.94, 0.72), HORIZONTAL_ALIGNMENT_CENTER))
+	wrap.add_child(banner)
+
+# ---------------------------------------------------------------------------
+# 10. SETTINGS PAGE
+# ---------------------------------------------------------------------------
 func _build_settings_page(parent: Control) -> void:
 	page_settings = Control.new()
 	page_settings.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -337,16 +1260,16 @@ func _build_settings_page(parent: Control) -> void:
 	card.offset_right = 316
 	card.offset_top = -390
 	card.offset_bottom = 390
-	card.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.08, 0.13, 0.94), Color(0.95, 0.74, 0.26, 0.65), 24, 2, 22))
+	card.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.08, 0.15, 0.94), Color(1.0, 0.78, 0.24), 24, 2, 20, true))
 	page_settings.add_child(card)
 
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
+	v.add_theme_constant_override("separation", 13)
 	card.add_child(v)
 
-	v.add_child(_make_label("SETTINGS & CONTROLS", 28, Color(1.0, 0.80, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(_make_label("⚙ SETTINGS & CONTROLS", 28, Color(1.0, 0.82, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
 
-	v.add_child(_make_label("Graphics & Smoothness (No Lag)", 17, Color(0.84, 0.90, 0.98)))
+	v.add_child(_make_label("Graphics & Smoothness (60 FPS Target)", 16, Color(0.84, 0.90, 0.98)))
 	var q_row := HBoxContainer.new()
 	q_row.add_theme_constant_override("separation", 8)
 	v.add_child(q_row)
@@ -355,7 +1278,7 @@ func _build_settings_page(parent: Control) -> void:
 		var qb := Button.new()
 		qb.text = q_names[qi]
 		qb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		qb.custom_minimum_size = Vector2(0, 50)
+		qb.custom_minimum_size = Vector2(0, 48)
 		var q_idx: int = qi
 		qb.pressed.connect(func() -> void:
 			AudioManager.play_click()
@@ -366,7 +1289,7 @@ func _build_settings_page(parent: Control) -> void:
 		q_row.add_child(qb)
 		_quality_btns.append(qb)
 
-	v.add_child(_make_label("Game Difficulty / Speed", 17, Color(0.84, 0.90, 0.98)))
+	v.add_child(_make_label("Run Speed / Difficulty", 16, Color(0.84, 0.90, 0.98)))
 	var d_row := HBoxContainer.new()
 	d_row.add_theme_constant_override("separation", 8)
 	v.add_child(d_row)
@@ -375,7 +1298,7 @@ func _build_settings_page(parent: Control) -> void:
 		var db := Button.new()
 		db.text = d_names[di]
 		db.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		db.custom_minimum_size = Vector2(0, 50)
+		db.custom_minimum_size = Vector2(0, 48)
 		var d_idx: int = di
 		db.pressed.connect(func() -> void:
 			AudioManager.play_click()
@@ -393,7 +1316,7 @@ func _build_settings_page(parent: Control) -> void:
 	_sound_btn = Button.new()
 	_sound_btn.text = "SFX: ON"
 	_sound_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sound_btn.custom_minimum_size = Vector2(0, 50)
+	_sound_btn.custom_minimum_size = Vector2(0, 48)
 	_sound_btn.pressed.connect(func() -> void:
 		_sound_on = not _sound_on
 		_refresh_settings_buttons()
@@ -406,7 +1329,7 @@ func _build_settings_page(parent: Control) -> void:
 	_music_btn = Button.new()
 	_music_btn.text = "MUSIC: ON"
 	_music_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_music_btn.custom_minimum_size = Vector2(0, 50)
+	_music_btn.custom_minimum_size = Vector2(0, 48)
 	_music_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		_music_on = not _music_on
@@ -417,7 +1340,7 @@ func _build_settings_page(parent: Control) -> void:
 
 	_fps_btn = Button.new()
 	_fps_btn.text = "LIVE FPS COUNTER: ON"
-	_fps_btn.custom_minimum_size = Vector2(0, 50)
+	_fps_btn.custom_minimum_size = Vector2(0, 48)
 	_fps_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		_show_fps = not _show_fps
@@ -426,19 +1349,18 @@ func _build_settings_page(parent: Control) -> void:
 	)
 	v.add_child(_fps_btn)
 
-	var tips_panel := PanelContainer.new()
-	tips_panel.add_theme_stylebox_override("panel", _make_style(Color(0.09, 0.12, 0.19, 0.92), Color(0.20, 0.82, 0.92, 0.40), 16, 1, 14))
-	v.add_child(tips_panel)
-	tips_panel.add_child(_make_label(
-		"HOW TO PLAY:\n• Swipe Left / Right: Dodge Fire, Torii Gates & Pink Crystals\n• Swipe Up: Jump Twisted Trees & Fallen Ancient Trees\n• Swipe Down: Slide Under Tree Arches",
-		15,
-		Color(0.88, 0.93, 0.98)
+	var tips := PanelContainer.new()
+	tips.add_theme_stylebox_override("panel", _make_style(Color(0.09, 0.13, 0.22), Color(0.24, 0.84, 0.96, 0.45), 16, 1, 12, false))
+	tips.add_child(_make_label(
+		"CONTROLS & POWERUPS:\n• Swipe Up: Jump Fallen Trees, Blazing Chairs & Red Torii Gates\n• Swipe Down: Slide Under Tree Arches\n• Swipe Left/Right: Dodge Goblins, Pink Crystals & Torii Gates\n• Grab Shield & Magnet for Energy Aura Powers!",
+		14, Color(0.88, 0.94, 1.0)
 	))
+	v.add_child(tips)
 
 	var back_btn := Button.new()
 	back_btn.text = "BACK TO HOME"
-	back_btn.custom_minimum_size = Vector2(0, 58)
-	_style_button(back_btn, Color(0.92, 0.56, 0.10), Color(1.0, 0.88, 0.42), Color(0.06, 0.04, 0.02), 21, 16)
+	back_btn.custom_minimum_size = Vector2(0, 56)
+	_style_button(back_btn, Color(0.92, 0.54, 0.08), Color(1.0, 0.88, 0.42), Color.WHITE, 20, 16)
 	back_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		back_to_home_pressed.emit()
@@ -447,69 +1369,118 @@ func _build_settings_page(parent: Control) -> void:
 
 	_refresh_settings_buttons()
 
+# ---------------------------------------------------------------------------
+# 11. INTRO RIBBON & PLAYING HUD
+# ---------------------------------------------------------------------------
+func _build_intro_page(parent: Control) -> void:
+	page_intro = Control.new()
+	page_intro.set_anchors_preset(Control.PRESET_FULL_RECT)
+	page_intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(page_intro)
+
+	var ribbon := PanelContainer.new()
+	ribbon.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	ribbon.offset_left = 48
+	ribbon.offset_right = -48
+	ribbon.offset_top = 110
+	ribbon.offset_bottom = 186
+	ribbon.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.09, 0.18, 0.86), Color(1.0, 0.82, 0.22), 22, 2, 12, true))
+	intro_mode_label = _make_label("TEMPLE RUN • GET READY!", 26, Color(1.0, 0.88, 0.32), HORIZONTAL_ALIGNMENT_CENTER)
+	ribbon.add_child(intro_mode_label)
+	page_intro.add_child(ribbon)
+
 func _build_playing_hud(parent: Control) -> void:
 	page_playing = Control.new()
 	page_playing.set_anchors_preset(Control.PRESET_FULL_RECT)
 	page_playing.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(page_playing)
 
-	# Sleek non-wrapping top HUD bar!
 	var top_bar := HBoxContainer.new()
 	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top_bar.offset_left = 14
 	top_bar.offset_top = 42
 	top_bar.offset_right = -14
-	top_bar.offset_bottom = 96
+	top_bar.offset_bottom = 92
 	top_bar.add_theme_constant_override("separation", 8)
 	page_playing.add_child(top_bar)
 
-	var score_pill: Dictionary = _make_pill("0 (0m)", Color(0.96, 0.98, 1.0), 20, 150.0)
+	var score_pill: Dictionary = _make_pill("0 (0m)", Color(0.96, 0.98, 1.0), 19, 150.0)
 	play_score_label = score_pill["label"]
 	(score_pill["panel"] as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.add_child(score_pill["panel"])
 
-	var coin_pill: Dictionary = _make_pill("★ 0", Color(1.0, 0.82, 0.18), 19, 98.0)
+	var coin_pill: Dictionary = _make_pill("🪙 0", Color(1.0, 0.84, 0.22), 18, 96.0)
 	play_coin_label = coin_pill["label"]
 	top_bar.add_child(coin_pill["panel"])
 
-	var fps_pill: Dictionary = _make_pill("60 FPS", Color(0.20, 0.90, 0.64), 16, 86.0)
+	var fps_pill: Dictionary = _make_pill("60 FPS", Color(0.24, 0.94, 0.62), 15, 82.0)
 	play_fps_label = fps_pill["label"]
 	top_bar.add_child(fps_pill["panel"])
 
 	var p_btn := Button.new()
 	p_btn.text = "II"
-	p_btn.custom_minimum_size = Vector2(54, 50)
-	_style_button(p_btn, Color(0.08, 0.11, 0.16, 0.88), Color(0.95, 0.74, 0.28, 0.65), Color(1.0, 0.95, 0.82), 19, 14)
+	p_btn.custom_minimum_size = Vector2(52, 46)
+	_style_button(p_btn, Color(0.08, 0.11, 0.18, 0.90), Color(1.0, 0.78, 0.26), Color.WHITE, 18, 14)
 	p_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		pause_pressed.emit()
 	)
 	top_bar.add_child(p_btn)
 
+	# Active Powerup Timers Bar (only visible while Shield or Magnet is active!)
+	var pwr_row := HBoxContainer.new()
+	pwr_row.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	pwr_row.offset_left = 16
+	pwr_row.offset_top = 100
+	pwr_row.offset_right = -16
+	pwr_row.offset_bottom = 144
+	pwr_row.add_theme_constant_override("separation", 10)
+	page_playing.add_child(pwr_row)
+
+	var sh_p: Dictionary = _make_pill("🛡 SHIELD 8.0s", Color(0.36, 0.96, 1.0), 16, 150.0, Color(0.05, 0.18, 0.26, 0.90), Color(0.30, 0.92, 1.0))
+	play_shield_pill = sh_p["panel"]
+	play_shield_label = sh_p["label"]
+	play_shield_pill.visible = false
+	pwr_row.add_child(play_shield_pill)
+
+	var mg_p: Dictionary = _make_pill("🧲 MAGNET 9.0s", Color(1.0, 0.84, 0.26), 16, 158.0, Color(0.24, 0.08, 0.22, 0.90), Color(1.0, 0.36, 0.76))
+	play_magnet_pill = mg_p["panel"]
+	play_magnet_label = mg_p["label"]
+	play_magnet_pill.visible = false
+	pwr_row.add_child(play_magnet_pill)
+
+# ---------------------------------------------------------------------------
+# 12. PAUSE MENU OVERLAY (Navy Glass + Gold Border, Yellow PAUSED, Green/Blue/Orange)
+# ---------------------------------------------------------------------------
 func _build_pause_page(parent: Control) -> void:
 	page_pause = Control.new()
 	page_pause.set_anchors_preset(Control.PRESET_FULL_RECT)
 	parent.add_child(page_pause)
 
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.04, 0.10, 0.62)
+	page_pause.add_child(dim)
+
 	var card := PanelContainer.new()
 	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.offset_left = -260
-	card.offset_right = 260
-	card.offset_top = -205
-	card.offset_bottom = 205
-	card.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.07, 0.12, 0.94), Color(0.20, 0.84, 0.94, 0.70), 24, 2, 24))
+	card.offset_left = -265
+	card.offset_right = 265
+	card.offset_top = -215
+	card.offset_bottom = 215
+	card.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.10, 0.22, 0.94), Color(1.0, 0.80, 0.22), 26, 3, 24, true))
 	page_pause.add_child(card)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
 	card.add_child(v)
 
-	v.add_child(_make_label("GAME PAUSED", 34, Color(1.0, 0.82, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(_make_label("PAUSED", 38, Color(1.0, 0.86, 0.20), HORIZONTAL_ALIGNMENT_CENTER))
 
 	var res_btn := Button.new()
-	res_btn.text = "RESUME RUN"
-	res_btn.custom_minimum_size = Vector2(0, 62)
-	_style_button(res_btn, Color(0.92, 0.56, 0.10), Color(1.0, 0.88, 0.42), Color(0.06, 0.04, 0.02), 24, 16)
+	res_btn.text = "▶  RESUME"
+	res_btn.custom_minimum_size = Vector2(0, 64)
+	_style_button(res_btn, Color(0.14, 0.72, 0.26), Color(0.60, 1.0, 0.56), Color.WHITE, 24, 18)
 	res_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		resume_pressed.emit()
@@ -517,9 +1488,9 @@ func _build_pause_page(parent: Control) -> void:
 	v.add_child(res_btn)
 
 	var rst_btn := Button.new()
-	rst_btn.text = "RESTART"
-	rst_btn.custom_minimum_size = Vector2(0, 56)
-	_style_button(rst_btn, Color(0.10, 0.24, 0.30), Color(0.20, 0.84, 0.94), Color(0.94, 0.98, 1.0), 20, 16)
+	rst_btn.text = "↻  RESTART"
+	rst_btn.custom_minimum_size = Vector2(0, 58)
+	_style_button(rst_btn, Color(0.12, 0.48, 0.90), Color(0.54, 0.86, 1.0), Color.WHITE, 21, 18)
 	rst_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		restart_pressed.emit()
@@ -527,43 +1498,104 @@ func _build_pause_page(parent: Control) -> void:
 	v.add_child(rst_btn)
 
 	var hm_btn := Button.new()
-	hm_btn.text = "HOME MENU"
-	hm_btn.custom_minimum_size = Vector2(0, 56)
-	_style_button(hm_btn, Color(0.14, 0.16, 0.22), Color(0.64, 0.68, 0.76), Color(0.94, 0.96, 1.0), 20, 16)
+	hm_btn.text = "🏠  HOME"
+	hm_btn.custom_minimum_size = Vector2(0, 58)
+	_style_button(hm_btn, Color(0.92, 0.48, 0.08), Color(1.0, 0.82, 0.36), Color.WHITE, 21, 18)
 	hm_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		back_to_home_pressed.emit()
 	)
 	v.add_child(hm_btn)
 
+# ---------------------------------------------------------------------------
+# 13. REVIVE SCREEN ("Continue?" + Golden Wing +1 + Watch Ad / No Thanks)
+# ---------------------------------------------------------------------------
+func _build_revive_page(parent: Control) -> void:
+	page_revive = Control.new()
+	page_revive.set_anchors_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(page_revive)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.05, 0.14, 0.68)
+	page_revive.add_child(dim)
+
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.offset_left = -275
+	card.offset_right = 275
+	card.offset_top = -230
+	card.offset_bottom = 230
+	card.add_theme_stylebox_override("panel", _make_style(Color(0.07, 0.14, 0.28, 0.94), Color(1.0, 0.82, 0.24), 26, 3, 24, true))
+	page_revive.add_child(card)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	card.add_child(v)
+
+	v.add_child(_make_label("CONTINUE?", 38, Color(1.0, 0.86, 0.26), HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(_make_label("🪽  +1 EXTRA LIFE  🛡", 32, Color(1.0, 0.42, 0.32), HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(_make_label("Revive instantly with a Protective Shield!", 17, Color(0.88, 0.94, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+
+	var rev_btn := Button.new()
+	rev_btn.text = "▶  WATCH AD (REVIVE)"
+	rev_btn.custom_minimum_size = Vector2(0, 68)
+	_style_button(rev_btn, Color(0.14, 0.74, 0.26), Color(0.62, 1.0, 0.56), Color.WHITE, 22, 18)
+	rev_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		revive_accepted.emit()
+	)
+	v.add_child(rev_btn)
+
+	var no_btn := Button.new()
+	no_btn.text = "NO THANKS"
+	no_btn.custom_minimum_size = Vector2(0, 56)
+	_style_button(no_btn, Color(0.14, 0.42, 0.80), Color(0.54, 0.84, 1.0), Color.WHITE, 20, 16)
+	no_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		revive_declined.emit()
+	)
+	v.add_child(no_btn)
+
+# ---------------------------------------------------------------------------
+# 14. GAME OVER SCREEN (Red/Gold GAME OVER + Crown Stats + Green/Blue Buttons)
+# ---------------------------------------------------------------------------
 func _build_gameover_page(parent: Control) -> void:
 	page_gameover = Control.new()
 	page_gameover.set_anchors_preset(Control.PRESET_FULL_RECT)
 	parent.add_child(page_gameover)
 
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.06, 0.02, 0.04, 0.66)
+	page_gameover.add_child(dim)
+
 	var card := PanelContainer.new()
 	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.offset_left = -285
-	card.offset_right = 285
-	card.offset_top = -255
-	card.offset_bottom = 255
-	card.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.08, 0.13, 0.94), Color(0.96, 0.46, 0.24, 0.75), 24, 2, 24))
+	card.offset_left = -286
+	card.offset_right = 286
+	card.offset_top = -260
+	card.offset_bottom = 260
+	card.add_theme_stylebox_override("panel", _make_style(Color(0.08, 0.06, 0.12, 0.94), Color(1.0, 0.46, 0.18), 26, 3, 24, true))
 	page_gameover.add_child(card)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 16)
 	card.add_child(v)
 
-	gameover_heading = _make_label("RUN ENDED", 36, Color(0.98, 0.42, 0.34), HORIZONTAL_ALIGNMENT_CENTER)
+	gameover_heading = _make_label("GAME OVER", 40, Color(1.0, 0.34, 0.24), HORIZONTAL_ALIGNMENT_CENTER)
 	v.add_child(gameover_heading)
 
-	gameover_stats_label = _make_label("", 21, Color(0.94, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
-	v.add_child(gameover_stats_label)
+	var stat_box := PanelContainer.new()
+	stat_box.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.14, 0.90), Color(1.0, 0.80, 0.24, 0.70), 18, 2, 16, false))
+	gameover_stats_label = _make_label("", 20, Color(0.96, 0.98, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+	stat_box.add_child(gameover_stats_label)
+	v.add_child(stat_box)
 
 	var retry_btn := Button.new()
-	retry_btn.text = "RUN AGAIN"
+	retry_btn.text = "↻  RESTART"
 	retry_btn.custom_minimum_size = Vector2(0, 68)
-	_style_button(retry_btn, Color(0.92, 0.56, 0.10), Color(1.0, 0.88, 0.42), Color(0.06, 0.04, 0.02), 26, 18)
+	_style_button(retry_btn, Color(0.14, 0.74, 0.26), Color(0.62, 1.0, 0.56), Color.WHITE, 25, 18)
 	retry_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		restart_pressed.emit()
@@ -574,34 +1606,46 @@ func _build_gameover_page(parent: Control) -> void:
 	bottom_row.add_theme_constant_override("separation", 12)
 	v.add_child(bottom_row)
 
-	var ch_btn := Button.new()
-	ch_btn.text = "CHARACTERS"
-	ch_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ch_btn.custom_minimum_size = Vector2(0, 56)
-	_style_button(ch_btn, Color(0.10, 0.24, 0.30), Color(0.20, 0.84, 0.94), Color(0.94, 0.98, 1.0), 19, 16)
-	ch_btn.pressed.connect(func() -> void:
-		AudioManager.play_click()
-		open_characters_pressed.emit()
-	)
-	bottom_row.add_child(ch_btn)
-
 	var hm_btn := Button.new()
-	hm_btn.text = "HOME"
+	hm_btn.text = "🏠  HOME"
 	hm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hm_btn.custom_minimum_size = Vector2(0, 56)
-	_style_button(hm_btn, Color(0.14, 0.16, 0.22), Color(0.66, 0.70, 0.78), Color(0.94, 0.96, 1.0), 19, 16)
+	hm_btn.custom_minimum_size = Vector2(0, 58)
+	_style_button(hm_btn, Color(0.12, 0.48, 0.90), Color(0.54, 0.86, 1.0), Color.WHITE, 20, 16)
 	hm_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		back_to_home_pressed.emit()
 	)
 	bottom_row.add_child(hm_btn)
 
+	var ch_btn := Button.new()
+	ch_btn.text = "🦸 HEROES"
+	ch_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ch_btn.custom_minimum_size = Vector2(0, 58)
+	_style_button(ch_btn, Color(0.92, 0.48, 0.08), Color(1.0, 0.82, 0.36), Color.WHITE, 19, 16)
+	ch_btn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		open_characters_pressed.emit()
+	)
+	bottom_row.add_child(ch_btn)
+
+# ---------------------------------------------------------------------------
+# PAGE VISIBILITY & DATA UPDATES
+# ---------------------------------------------------------------------------
 func _hide_all_pages() -> void:
+	page_welcome.visible = false
+	page_loading.visible = false
 	page_home.visible = false
+	page_mode_select.visible = false
 	page_characters.visible = false
+	page_upgrade.visible = false
+	page_shop.visible = false
+	page_profile.visible = false
+	page_more.visible = false
 	page_settings.visible = false
+	page_intro.visible = false
 	page_playing.visible = false
 	page_pause.visible = false
+	page_revive.visible = false
 	page_gameover.visible = false
 
 func set_world_ready(ready: bool, pct: int, status_text: String) -> void:
@@ -609,20 +1653,177 @@ func set_world_ready(ready: bool, pct: int, status_text: String) -> void:
 	_load_pct = clampi(pct, 0, 100)
 	if is_instance_valid(home_status_label):
 		home_status_label.text = status_text
-	if is_instance_valid(home_load_bar):
-		home_load_bar.value = float(_load_pct)
-		home_load_bar.visible = not ready
 	if is_instance_valid(home_play_btn):
 		home_play_btn.disabled = not ready
-		home_play_btn.text = "PLAY RUN" if ready else ("LOADING 3D WORLD... %d%%" % _load_pct)
-	if is_instance_valid(char_play_btn):
-		char_play_btn.disabled = not ready
-		char_play_btn.text = ("PLAY AS " + _selected_char_name.to_upper()) if ready else ("LOADING... %d%%" % _load_pct)
+		home_play_btn.text = "▶  PLAY" if ready else ("LOADING %d%%" % _load_pct)
+
+func show_welcome() -> void:
+	_hide_all_pages()
+	page_welcome.visible = true
+
+func show_loading(pct: int, status_text: String) -> void:
+	_hide_all_pages()
+	page_loading.visible = true
+	update_loading_progress(pct, status_text)
+
+func update_loading_progress(pct: int, status_text: String) -> void:
+	var c: int = clampi(pct, 0, 100)
+	if is_instance_valid(load_bar):
+		load_bar.value = float(c)
+	if is_instance_valid(load_pct_label):
+		load_pct_label.text = "%d%%" % c
+	if is_instance_valid(load_status_label):
+		load_status_label.text = status_text
+
+func show_home(coins: int, diamonds: int, best: int, status_text: String) -> void:
+	_hide_all_pages()
+	page_home.visible = true
+	home_coins_label.text = "🪙 %d" % coins
+	home_diamonds_label.text = "💎 %d" % diamonds
+	home_best_label.text = "👑 BEST %d" % best
+	home_status_label.text = status_text
+
+func show_mode_select(active_mode: int, coins: int, diamonds: int) -> void:
+	_hide_all_pages()
+	_selected_mode_id = active_mode
+	mode_coins_label.text = "🪙 %d" % coins
+	mode_diamonds_label.text = "💎 %d" % diamonds
+	_refresh_mode_cards()
+	page_mode_select.visible = true
 
 func configure_catalog(catalog: Array[Dictionary], active_id: String) -> void:
 	_char_catalog = catalog
 	_selected_char_id = active_id
 	_refresh_character_buttons()
+
+func show_characters(active_id: String, coins: int, diamonds: int) -> void:
+	_hide_all_pages()
+	_selected_char_id = active_id
+	char_coins_label.text = "🪙 %d" % coins
+	char_diamonds_label.text = "💎 %d" % diamonds
+	_refresh_character_buttons()
+	page_characters.visible = true
+
+func show_upgrade(hero_name: String, h_lvl: int, s_lvl: int, d_lvl: int, coins: int, _diamonds: int) -> void:
+	_hide_all_pages()
+	upg_coins_label.text = "🪙 %d" % coins
+	upg_hero_label.text = hero_name.to_upper()
+	var avg_lvl: int = (h_lvl + s_lvl + d_lvl) / 3
+	upg_level_label.text = "Lv. %d → Lv. %d" % [avg_lvl, mini(10, avg_lvl + 1)]
+	upg_health_lbl.text = "Lv. %d/10" % h_lvl
+	upg_health_bar.value = float(h_lvl) * 10.0
+	upg_speed_lbl.text = "Lv. %d/10" % s_lvl
+	upg_speed_bar.value = float(s_lvl) * 10.0
+	upg_defense_lbl.text = "Lv. %d/10" % d_lvl
+	upg_defense_bar.value = float(d_lvl) * 10.0
+	page_upgrade.visible = true
+
+func show_shop(coins: int, diamonds: int, owned: Dictionary, eq_skin: String, eq_weapon: String, eq_char: String, tab_idx: int) -> void:
+	_hide_all_pages()
+	_shop_active_tab = clampi(tab_idx, 0, 3)
+	refresh_shop_state(coins, diamonds, owned, eq_skin, eq_weapon, eq_char)
+	page_shop.visible = true
+
+func refresh_shop_state(coins: int, diamonds: int, owned: Dictionary, eq_skin: String, eq_weapon: String, eq_char: String) -> void:
+	shop_coins_label.text = "🪙 %d" % coins
+	shop_diamonds_label.text = "💎 %d" % diamonds
+	_shop_owned = owned
+	_shop_eq_skin = eq_skin
+	_shop_eq_weapon = eq_weapon
+	_shop_eq_char = eq_char
+	_rebuild_shop_cards()
+
+func show_profile(pname: String, lvl: int, xp: int, runs: int, coins: int, best: int) -> void:
+	_hide_all_pages()
+	prof_name_label.text = pname
+	var next_xp: int = lvl * 500
+	prof_level_label.text = "Level %d  •  XP %d / %d" % [lvl, xp, next_xp]
+	prof_xp_bar.value = clampf(float(xp) / maxf(float(next_xp), 1.0) * 100.0, 0.0, 100.0)
+	prof_stats_label.text = "Runs: %d  |  Best: %d  |  Gold: 🪙 %d" % [runs, best, coins]
+
+	for ch: Node in prof_lb_box.get_children():
+		prof_lb_box.remove_child(ch)
+		ch.queue_free()
+
+	var entries: Array[Dictionary] = [
+		{"name": "AaravKing", "score": 9850, "you": false},
+		{"name": "TemplePro", "score": 6420, "you": false},
+		{"name": "JungleFox", "score": 3900, "you": false},
+		{"name": "SkyRunner", "score": 1850, "you": false},
+		{"name": "You (%s)" % pname, "score": best, "you": true}
+	]
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["score"]) > int(b["score"]))
+	var medals: Array[String] = ["🥇 #1", "🥈 #2", "🥉 #3", "  #4", "  #5"]
+	for i: int in range(entries.size()):
+		var e: Dictionary = entries[i]
+		var is_you: bool = bool(e["you"])
+		var row_p := PanelContainer.new()
+		var bg: Color = Color(0.24, 0.18, 0.06, 0.94) if is_you else Color(0.09, 0.13, 0.22, 0.88)
+		var bd: Color = Color(1.0, 0.84, 0.22) if is_you else Color(0.32, 0.42, 0.58, 0.60)
+		row_p.add_theme_stylebox_override("panel", _make_style(bg, bd, 14, 2, 10, false))
+		var h := HBoxContainer.new()
+		h.add_child(_make_label(medals[i], 19, Color(1.0, 0.86, 0.28), HORIZONTAL_ALIGNMENT_LEFT, false))
+		var nm := _make_label("  " + String(e["name"]), 19, Color(1.0, 0.95, 0.64) if is_you else Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, false)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(nm)
+		h.add_child(_make_label(str(int(e["score"])), 20, Color(0.36, 0.96, 0.68), HORIZONTAL_ALIGNMENT_RIGHT, false))
+		row_p.add_child(h)
+		prof_lb_box.add_child(row_p)
+
+	page_profile.visible = true
+
+func show_more(can_claim_daily: bool, runs: int, best: int, coins: int) -> void:
+	_hide_all_pages()
+	if can_claim_daily:
+		more_daily_btn.disabled = false
+		more_daily_btn.text = "🎁  DAILY REWARDS  —  CLAIM +300 🪙 & +15 💎"
+	else:
+		more_daily_btn.disabled = true
+		more_daily_btn.text = "✓  DAILY REWARD CLAIMED TODAY"
+	more_missions_lbl.text = "🎯 MISSIONS & CHALLENGES\nCompleted Runs: %d/5  •  Target Best: %d/2500" % [mini(runs, 5), mini(best, 2500)]
+	more_achieve_lbl.text = "🏅 ACHIEVEMENTS\nGold Hoarder: %d/2000  •  Temple Survivor: %s" % [mini(coins, 2000), ("UNLOCKED!" if best >= 1000 else "In Progress")]
+	page_more.visible = true
+
+func show_settings() -> void:
+	_hide_all_pages()
+	_refresh_settings_buttons()
+	page_settings.visible = true
+
+func show_intro(mode_id: int) -> void:
+	_hide_all_pages()
+	var mnames: Array[String] = ["TEMPLE RUN", "JUNGLE RUN", "SKY RUN"]
+	intro_mode_label.text = "%s  •  GET READY!" % mnames[clampi(mode_id, 0, 2)]
+	page_intro.visible = true
+
+func show_playing() -> void:
+	_hide_all_pages()
+	_last_score = -1
+	_last_dist = -1
+	_last_coins = -1
+	page_playing.visible = true
+	if is_instance_valid(play_fps_label) and play_fps_label.get_parent() is Control:
+		(play_fps_label.get_parent() as Control).visible = _show_fps
+
+func show_pause() -> void:
+	page_pause.visible = true
+
+func hide_pause() -> void:
+	page_pause.visible = false
+
+func show_revive() -> void:
+	_hide_all_pages()
+	page_revive.visible = true
+
+func show_game_over(score: int, best: int, is_new_best: bool, dist: int, run_coins: int, total_coins: int) -> void:
+	_hide_all_pages()
+	page_gameover.visible = true
+	if is_new_best:
+		gameover_heading.text = "👑 NEW RECORD!"
+		gameover_heading.add_theme_color_override("font_color", Color(1.0, 0.84, 0.22))
+	else:
+		gameover_heading.text = "GAME OVER"
+		gameover_heading.add_theme_color_override("font_color", Color(1.0, 0.34, 0.24))
+	gameover_stats_label.text = "Your Score:  %d\n👑 Best Score:  %d\nDistance:  %dm\nCoins Earned:  🪙 +%d  (Bank: %d)" % [score, best, dist, run_coins, total_coins]
 
 func configure_settings(quality: int, difficulty: int, show_fps: bool, sound_on: bool = true, music_on: bool = true) -> void:
 	_quality_mode = quality
@@ -641,106 +1842,54 @@ func _refresh_character_buttons() -> void:
 		var is_sel: bool = (cid == _selected_char_id)
 		if _char_buttons.has(cid):
 			var btn: Button = _char_buttons[cid]
-			var tag: String = "READY" if avail else "CLASSIC"
-			btn.text = "%s\n%s" % [cname, ("★ ACTIVE" if is_sel else tag)]
+			btn.text = "%s\n%s" % [cname, ("★ SELECTED" if is_sel else ("READY" if avail else "CLASSIC"))]
 			if is_sel:
-				_style_button(btn, Color(0.24, 0.18, 0.06), Color(1.0, 0.80, 0.22), Color(1.0, 0.92, 0.56), 18, 16)
+				_style_button(btn, Color(0.28, 0.20, 0.05), Color(1.0, 0.84, 0.22), Color(1.0, 0.94, 0.56), 17, 16)
 			else:
-				_style_button(btn, Color(0.09, 0.12, 0.18), Color(0.36, 0.44, 0.56), Color(0.88, 0.92, 0.98), 17, 16)
+				_style_button(btn, Color(0.09, 0.13, 0.22), Color(0.38, 0.48, 0.62), Color(0.88, 0.92, 0.98), 16, 16)
 		if is_sel:
-			_selected_char_name = cname
-			char_title_label.text = cname
-			char_sub_label.text = "%s • %s" % [ctitle, ("3D Rigged Model" if avail else "Standard Runner")]
-			char_play_btn.text = ("PLAY AS " + cname.to_upper()) if _world_ready else ("LOADING... %d%%" % _load_pct)
+			char_name_label.text = cname.to_upper()
+			char_sub_label.text = "%s • %s" % [ctitle, ("3D Rigged Model" if avail else "Classic Runner")]
 
 func _refresh_settings_buttons() -> void:
 	for i: int in range(_quality_btns.size()):
 		if i == _quality_mode:
-			_style_button(_quality_btns[i], Color(0.12, 0.34, 0.26), Color(0.22, 0.92, 0.64), Color(0.95, 1.0, 0.97), 16, 14)
+			_style_button(_quality_btns[i], Color(0.12, 0.52, 0.30), Color(0.38, 0.98, 0.62), Color.WHITE, 16, 14)
 		else:
-			_style_button(_quality_btns[i], Color(0.10, 0.13, 0.19), Color(0.36, 0.42, 0.52), Color(0.84, 0.88, 0.94), 15, 14)
+			_style_button(_quality_btns[i], Color(0.10, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.88, 0.94), 15, 14)
 	for i: int in range(_diff_btns.size()):
 		if i == _diff_mode:
-			_style_button(_diff_btns[i], Color(0.32, 0.20, 0.06), Color(1.0, 0.78, 0.22), Color(1.0, 0.95, 0.78), 16, 14)
+			_style_button(_diff_btns[i], Color(0.46, 0.28, 0.06), Color(1.0, 0.82, 0.22), Color.WHITE, 16, 14)
 		else:
-			_style_button(_diff_btns[i], Color(0.10, 0.13, 0.19), Color(0.36, 0.42, 0.52), Color(0.84, 0.88, 0.94), 15, 14)
+			_style_button(_diff_btns[i], Color(0.10, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.88, 0.94), 15, 14)
 
 	_sound_btn.text = "SFX: " + ("ON" if _sound_on else "OFF")
-	if _sound_on:
-		_style_button(_sound_btn, Color(0.12, 0.34, 0.26), Color(0.22, 0.92, 0.64), Color(0.95, 1.0, 0.97), 17, 14)
-	else:
-		_style_button(_sound_btn, Color(0.11, 0.13, 0.18), Color(0.42, 0.46, 0.54), Color(0.82, 0.86, 0.92), 17, 14)
+	_style_button(_sound_btn, Color(0.12, 0.52, 0.30) if _sound_on else Color(0.12, 0.15, 0.22), Color(0.38, 0.98, 0.62) if _sound_on else Color(0.42, 0.46, 0.54), Color.WHITE, 17, 14)
 
 	_music_btn.text = "MUSIC: " + ("ON" if _music_on else "OFF")
-	if _music_on:
-		_style_button(_music_btn, Color(0.12, 0.34, 0.26), Color(0.22, 0.92, 0.64), Color(0.95, 1.0, 0.97), 17, 14)
-	else:
-		_style_button(_music_btn, Color(0.11, 0.13, 0.18), Color(0.42, 0.46, 0.54), Color(0.82, 0.86, 0.92), 17, 14)
+	_style_button(_music_btn, Color(0.12, 0.52, 0.30) if _music_on else Color(0.12, 0.15, 0.22), Color(0.38, 0.98, 0.62) if _music_on else Color(0.42, 0.46, 0.54), Color.WHITE, 17, 14)
 
 	_fps_btn.text = "LIVE FPS COUNTER: " + ("ON" if _show_fps else "OFF")
-	if _show_fps:
-		_style_button(_fps_btn, Color(0.09, 0.24, 0.30), Color(0.20, 0.84, 0.94), Color(0.94, 0.98, 1.0), 17, 14)
-	else:
-		_style_button(_fps_btn, Color(0.11, 0.13, 0.18), Color(0.42, 0.46, 0.54), Color(0.82, 0.86, 0.92), 17, 14)
+	_style_button(_fps_btn, Color(0.10, 0.34, 0.52) if _show_fps else Color(0.12, 0.15, 0.22), Color(0.36, 0.88, 1.0) if _show_fps else Color(0.42, 0.46, 0.54), Color.WHITE, 17, 14)
 	if is_instance_valid(play_fps_label) and play_fps_label.get_parent() is Control:
 		(play_fps_label.get_parent() as Control).visible = _show_fps
 
-func show_home(best: int, total_coins: int, status_text: String) -> void:
-	_hide_all_pages()
-	page_home.visible = true
-	home_best_label.text = "BEST %d" % best
-	home_coins_label.text = "★ %d" % total_coins
-	home_status_label.text = status_text
-
-func update_home_status(status_text: String) -> void:
-	if is_instance_valid(home_status_label):
-		home_status_label.text = status_text
-
-func show_characters(active_id: String) -> void:
-	_hide_all_pages()
-	_selected_char_id = active_id
-	_refresh_character_buttons()
-	page_characters.visible = true
-
-func show_settings() -> void:
-	_hide_all_pages()
-	_refresh_settings_buttons()
-	page_settings.visible = true
-
-func show_playing() -> void:
-	_hide_all_pages()
-	_last_score = -1
-	_last_dist = -1
-	_last_coins = -1
-	page_playing.visible = true
-	if is_instance_valid(play_fps_label) and play_fps_label.get_parent() is Control:
-		(play_fps_label.get_parent() as Control).visible = _show_fps
-
-func show_pause() -> void:
-	page_pause.visible = true
-
-func hide_pause() -> void:
-	page_pause.visible = false
-
-func show_game_over(score: int, best: int, is_new_best: bool, dist: int, run_coins: int, total_coins: int) -> void:
-	_hide_all_pages()
-	page_gameover.visible = true
-	if is_new_best:
-		gameover_heading.text = "NEW RECORD!"
-		gameover_heading.add_theme_color_override("font_color", Color(1.0, 0.82, 0.22))
-	else:
-		gameover_heading.text = "RUN ENDED"
-		gameover_heading.add_theme_color_override("font_color", Color(0.98, 0.42, 0.34))
-	gameover_stats_label.text = "Score: %d  |  Best: %d\nDistance: %dm  |  Run Coins: ★ %d\nTotal Bank: ★ %d" % [score, best, dist, run_coins, total_coins]
-
-func update_score(score: int, dist: int, coins: int, _speed: float) -> void:
+func update_score(score: int, dist: int, coins: int, shield_left: float = 0.0, magnet_left: float = 0.0) -> void:
 	if score != _last_score or dist != _last_dist:
 		_last_score = score
 		_last_dist = dist
 		play_score_label.text = "%d (%dm)" % [score, dist]
 	if coins != _last_coins:
 		_last_coins = coins
-		play_coin_label.text = "★ %d" % coins
+		play_coin_label.text = "🪙 %d" % coins
+	if is_instance_valid(play_shield_pill):
+		play_shield_pill.visible = (shield_left > 0.0)
+		if shield_left > 0.0:
+			play_shield_label.text = "🛡 SHIELD %.1fs" % shield_left
+	if is_instance_valid(play_magnet_pill):
+		play_magnet_pill.visible = (magnet_left > 0.0)
+		if magnet_left > 0.0:
+			play_magnet_label.text = "🧲 MAGNET %.1fs" % magnet_left
 
 func update_telemetry(fps: float, _frame_ms: float, _draw_calls: int, _ram_mb: float) -> void:
 	var fps_int: int = int(round(fps))

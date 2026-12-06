@@ -1,50 +1,94 @@
 extends Node3D
 
 const PlayerScript: GDScript = preload("res://scripts/player.gd")
+const ChaserScript: GDScript = preload("res://scripts/chaser.gd")
 const TrackSpawnerScript: GDScript = preload("res://scripts/track_spawner.gd")
 const HudScript: GDScript = preload("res://scripts/hud.gd")
 
 enum GamePage {
+	WELCOME,
+	LOADING,
 	HOME,
+	MODE_SELECT,
 	CHARACTERS,
+	UPGRADE,
+	SHOP,
+	PROFILE,
+	MORE,
 	SETTINGS,
+	INTRO,
 	PLAYING,
 	PAUSED,
+	REVIVE,
 	GAME_OVER
 }
 
 var player: CharacterBody3D
+var chaser: Node3D
 var spawner: Node3D
 var camera: Camera3D
+var world_env: WorldEnvironment
+var sun_light: DirectionalLight3D
 var sky_backdrop: MeshInstance3D
+var sky_mat_ref: StandardMaterial3D
 var _sky_tex_aspect: float = 0.5628
 var hud: CanvasLayer
 
-var current_page: GamePage = GamePage.HOME
+var current_page: GamePage = GamePage.WELCOME
 var is_running: bool = false
 var is_game_over: bool = false
 
-var run_speed: float = 13.0
-var start_speed: float = 13.0
-var max_speed: float = 25.0
-var speed_accel: float = 0.24
+var run_speed: float = 16.5
+var start_speed: float = 16.5
+var max_speed: float = 29.0
+var speed_accel: float = 0.28
 
 var distance_traveled: float = 0.0
 var coins_collected: int = 0
 var best_score: int = 0
-var total_coins: int = 0
+var total_coins: int = 1250
+var total_diamonds: int = 50
+var total_runs: int = 0
+var player_xp: int = 120
+var player_level: int = 1
 var camera_shake: float = 0.0
 
 var selected_character_id: String = "explorer"
 var selected_character_name: String = "Explorer"
+var selected_mode: int = 0 # 0 = Temple Run, 1 = Jungle Run, 2 = Sky Run
 var quality_mode: int = 1
 var difficulty_mode: int = 1
 var show_fps: bool = true
 var sound_enabled: bool = true
 var music_enabled: bool = true
 
+# Upgrades & Shop inventory
+var upgrade_health_lvl: int = 1
+var upgrade_speed_lvl: int = 1
+var upgrade_defense_lvl: int = 1
+var owned_items: Dictionary = {
+	"char_explorer": true,
+	"char_soldier": true,
+	"char_werewolf": true,
+	"skin_classic": true,
+	"weapon_none": true
+}
+var equipped_skin: String = "skin_classic"
+var equipped_weapon: String = "weapon_none"
+var daily_claimed_day: String = ""
+
+# Active run powerups & revive state
+var shield_timer: float = 0.0
+var magnet_timer: float = 0.0
+var revive_used_this_run: bool = false
+
+# Loading & Intro state
 var _world_loaded: bool = false
-var _world_ready_text: String = "Loading 3D Temple World... 0%"
+var _world_pct: int = 0
+var _world_ready_text: String = "Loading 3D Models... 0%"
+var _loading_min_timer: float = 0.0
+var _intro_timer: float = 0.0
+const INTRO_DURATION: float = 1.65
 var _low_fps_streak: int = 0
 
 func _ready() -> void:
@@ -59,93 +103,107 @@ func _ready() -> void:
 	_setup_world_nodes()
 	_setup_hud()
 	_apply_quality_mode(quality_mode)
-	_open_home_page()
-
-var sun_light: DirectionalLight3D
+	_apply_mode_theme(selected_mode)
+	_open_welcome_page()
 
 func _apply_quality_mode(mode: int) -> void:
 	quality_mode = clampi(mode, 0, 2)
 	var vp: Viewport = get_viewport()
 	if vp != null:
 		match quality_mode:
-			0: vp.scaling_3d_scale = 0.65
-			1: vp.scaling_3d_scale = 0.75
-			_: vp.scaling_3d_scale = 0.90
+			0: vp.scaling_3d_scale = 0.58
+			1: vp.scaling_3d_scale = 0.68
+			_: vp.scaling_3d_scale = 0.84
+	if is_instance_valid(world_env) and world_env.environment != null:
+		world_env.environment.fog_enabled = (quality_mode >= 2)
 	if is_instance_valid(spawner):
 		spawner.call("set_quality_mode", quality_mode)
 
 func _apply_difficulty_tuning() -> void:
+	var speed_bonus: float = float(upgrade_speed_lvl - 1) * 0.45
 	match difficulty_mode:
 		0:
-			# Relaxed (smooth & easy)
-			start_speed = 14.5
-			max_speed = 24.0
+			start_speed = 14.5 + speed_bonus * 0.5
+			max_speed = 24.5 + speed_bonus
 			speed_accel = 0.22
 		1:
-			# Normal (snappy, fast, smooth & fun)
-			start_speed = 16.8
-			max_speed = 29.5
-			speed_accel = 0.30
+			start_speed = 16.5 + speed_bonus * 0.5
+			max_speed = 29.0 + speed_bonus
+			speed_accel = 0.28
 		_:
-			# Pro (classic turbo rush)
-			start_speed = 19.5
-			max_speed = 35.0
-			speed_accel = 0.42
+			start_speed = 19.0 + speed_bonus * 0.5
+			max_speed = 34.0 + speed_bonus
+			speed_accel = 0.38
 
 func _setup_environment_and_lights() -> void:
 	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.14, 0.42, 0.74)
-	sky_mat.sky_horizon_color = Color(0.98, 0.72, 0.40)
-	sky_mat.ground_bottom_color = Color(0.11, 0.16, 0.09)
-	sky_mat.ground_horizon_color = Color(0.56, 0.46, 0.28)
-	sky.sky_material = sky_mat
-	env.sky = sky
+	# Single-pass 60 FPS mobile GLES3: BG_COLOR eliminates wasted ProceduralSky pass behind sky_backdrop.png!
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.16, 0.44, 0.78)
 
-	# Single-pass GLES3 lighting: ZERO offscreen HDR/post-process FBOs, ZERO shadow-map passes!
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.96, 0.90, 0.80)
-	env.ambient_light_energy = 0.82
+	env.ambient_light_color = Color(0.98, 0.92, 0.82)
+	env.ambient_light_energy = 0.96
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.adjustment_enabled = false
 
-	# Lightweight golden sunrise horizon haze far down the track (>76m) blending seamlessly into the backdrop!
-	env.fog_enabled = true
+	env.fog_enabled = false
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.98, 0.78, 0.42)
-	env.fog_light_energy = 0.62
+	env.fog_light_energy = 0.55
 	env.fog_depth_curve = 1.45
-	env.fog_depth_begin = 76.0
-	env.fog_depth_end = 138.0
+	env.fog_depth_begin = 74.0
+	env.fog_depth_end = 126.0
 	env.fog_sky_affect = 0.0
 
-	var world_env := WorldEnvironment.new()
+	world_env = WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 
+	# ONE single DirectionalLight3D (halves per-pixel 3D lighting math on mobile GPUs!)
 	sun_light = DirectionalLight3D.new()
 	sun_light.add_to_group("sun_lights")
-	sun_light.light_color = Color(1.0, 0.94, 0.78)
-	sun_light.light_energy = 1.65
+	sun_light.light_color = Color(1.0, 0.95, 0.82)
+	sun_light.light_energy = 1.68
 	sun_light.shadow_enabled = false
-	sun_light.rotation_degrees = Vector3(-36.0, -28.0, 0.0)
+	sun_light.rotation_degrees = Vector3(-38.0, -26.0, 0.0)
 	add_child(sun_light)
 
-	var fill := DirectionalLight3D.new()
-	fill.light_color = Color(0.55, 0.78, 1.0)
-	fill.light_energy = 0.42
-	fill.shadow_enabled = false
-	fill.rotation_degrees = Vector3(-24.0, 146.0, 0.0)
-	add_child(fill)
+func _apply_mode_theme(mode_id: int) -> void:
+	selected_mode = clampi(mode_id, 0, 2)
+	if is_instance_valid(spawner):
+		spawner.call("set_mode_theme", selected_mode)
+	if is_instance_valid(world_env) and world_env.environment != null and is_instance_valid(sun_light):
+		var env: Environment = world_env.environment
+		match selected_mode:
+			1:
+				# Jungle Run (Lush Emerald Tropical Sunlight)
+				env.background_color = Color(0.10, 0.36, 0.24)
+				env.ambient_light_color = Color(0.84, 0.98, 0.84)
+				sun_light.light_color = Color(0.92, 1.0, 0.82)
+				if sky_mat_ref != null:
+					sky_mat_ref.albedo_color = Color(0.84, 1.0, 0.86)
+			2:
+				# Sky Run (Radiant Celestial Azure)
+				env.background_color = Color(0.18, 0.54, 0.92)
+				env.ambient_light_color = Color(0.86, 0.94, 1.0)
+				sun_light.light_color = Color(0.94, 0.98, 1.0)
+				if sky_mat_ref != null:
+					sky_mat_ref.albedo_color = Color(0.86, 0.95, 1.0)
+			_:
+				# Temple Run (Golden Ancient Sunrise)
+				env.background_color = Color(0.16, 0.44, 0.78)
+				env.ambient_light_color = Color(0.98, 0.92, 0.82)
+				sun_light.light_color = Color(1.0, 0.95, 0.82)
+				if sky_mat_ref != null:
+					sky_mat_ref.albedo_color = Color(1.0, 1.0, 1.0)
 
 func _setup_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 62.0
 	camera.near = 0.2
-	camera.far = 185.0
+	camera.far = 165.0
 	camera.position = Vector3(0.8, 2.4, 4.9)
 	add_child(camera)
 	camera.current = true
@@ -164,19 +222,19 @@ func _setup_sky_backdrop() -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1.0, 1.0)
 
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = tex
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.disable_fog = true
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sky_mat_ref = StandardMaterial3D.new()
+	sky_mat_ref.albedo_texture = tex
+	sky_mat_ref.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sky_mat_ref.disable_fog = true
+	sky_mat_ref.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	sky_mat_ref.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sky_mat_ref.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	sky_backdrop = MeshInstance3D.new()
 	sky_backdrop.mesh = quad
-	sky_backdrop.material_override = mat
+	sky_backdrop.material_override = sky_mat_ref
 	sky_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sky_backdrop.position = Vector3(0.0, 0.0, -172.0)
+	sky_backdrop.position = Vector3(0.0, 0.0, -152.0)
 	camera.add_child(sky_backdrop)
 	_update_sky_backdrop_transform()
 
@@ -189,10 +247,9 @@ func _update_sky_backdrop_transform() -> void:
 	var vp_size: Vector2 = vp.get_visible_rect().size
 	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
 		return
-	var dist: float = 172.0
+	var dist: float = 152.0
 	var frust_h: float = 2.0 * dist * tan(deg_to_rad(camera.fov * 0.5)) * 1.04
 	var frust_w: float = frust_h * (vp_size.x / vp_size.y)
-	# Aspect-locked cover scale -> ZERO stretching on any Android phone or tablet!
 	var quad_w: float = maxf(frust_w, frust_h * _sky_tex_aspect)
 	var quad_h: float = quad_w / maxf(_sky_tex_aspect, 0.1)
 	sky_backdrop.scale = Vector3(quad_w, quad_h, 1.0)
@@ -204,6 +261,8 @@ func _setup_world_nodes() -> void:
 	add_child(spawner)
 	spawner.connect("obstacle_hit", _on_obstacle_hit)
 	spawner.connect("coin_collected", _on_coin_collected)
+	spawner.connect("shield_collected", _on_shield_collected)
+	spawner.connect("magnet_collected", _on_magnet_collected)
 	spawner.connect("environment_progress", _on_environment_progress)
 	spawner.call("set_quality_mode", quality_mode)
 
@@ -213,16 +272,31 @@ func _setup_world_nodes() -> void:
 	player.connect("model_loaded", _on_character_model_loaded)
 	player.call("select_character", selected_character_id)
 
+	chaser = Node3D.new()
+	chaser.set_script(ChaserScript)
+	add_child(chaser)
+
 func _setup_hud() -> void:
 	hud = CanvasLayer.new()
 	hud.set_script(HudScript)
 	add_child(hud)
-	hud.play_pressed.connect(_start_run)
-	hud.restart_pressed.connect(_start_run)
+
+	hud.get_started_pressed.connect(_on_get_started_pressed)
+	hud.play_pressed.connect(_open_mode_select_page)
+	hud.mode_selected_play.connect(_on_mode_play_pressed)
+	hud.restart_pressed.connect(_start_run_with_intro)
 	hud.open_characters_pressed.connect(_open_characters_page)
+	hud.open_upgrade_pressed.connect(_open_upgrade_page)
+	hud.open_shop_pressed.connect(_open_shop_page)
+	hud.open_profile_pressed.connect(_open_profile_page)
+	hud.open_more_pressed.connect(_open_more_page)
 	hud.open_settings_pressed.connect(_open_settings_page)
 	hud.back_to_home_pressed.connect(_open_home_page)
 	hud.character_selected.connect(_on_character_selected)
+	hud.upgrade_hero_pressed.connect(_on_upgrade_hero_pressed)
+	hud.shop_buy_item.connect(_on_shop_buy_item)
+	hud.claim_daily_reward.connect(_on_claim_daily_reward)
+	hud.buy_currency_pressed.connect(_open_shop_coins_tab)
 	hud.quality_changed.connect(_on_quality_changed)
 	hud.difficulty_changed.connect(_on_difficulty_changed)
 	hud.fps_toggled.connect(_on_fps_toggled)
@@ -230,6 +304,8 @@ func _setup_hud() -> void:
 	hud.music_toggled.connect(_on_music_toggled)
 	hud.pause_pressed.connect(_on_pause_pressed)
 	hud.resume_pressed.connect(_on_resume_pressed)
+	hud.revive_accepted.connect(_on_revive_accepted)
+	hud.revive_declined.connect(_on_revive_declined)
 
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
 	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
@@ -237,27 +313,230 @@ func _setup_hud() -> void:
 	PerformanceManager.telemetry_updated.connect(_on_telemetry_updated)
 
 func _on_environment_progress(loaded: int, total: int, label: String) -> void:
-	var pct: int = clampi(int(round(float(loaded) / maxf(float(total), 1.0) * 100.0)), 0, 100)
+	_world_pct = clampi(int(round(float(loaded) / maxf(float(total), 1.0) * 100.0)), 0, 100)
 	if loaded >= total:
 		_world_loaded = true
-		_world_ready_text = "%s Ready • Temple World Loaded" % selected_character_name
+		_world_ready_text = "%s Ready • All 3D Models Loaded!" % selected_character_name
 		hud.call("set_world_ready", true, 100, _world_ready_text)
 	else:
 		_world_loaded = false
-		_world_ready_text = "Loading %s (%d%%)..." % [label, pct]
-		hud.call("set_world_ready", false, pct, _world_ready_text)
+		_world_ready_text = "Loading %s (%d%%)..." % [label, _world_pct]
+		hud.call("set_world_ready", false, _world_pct, _world_ready_text)
 
 func _on_character_model_loaded(char_id: String, display_name: String, _model_path: String) -> void:
 	selected_character_id = char_id
 	selected_character_name = display_name
 	if _world_loaded:
-		_world_ready_text = "%s Ready • Temple World Loaded" % display_name
+		_world_ready_text = "%s Ready • All 3D Models Loaded!" % display_name
 		hud.call("set_world_ready", true, 100, _world_ready_text)
+
+func _on_get_started_pressed() -> void:
+	current_page = GamePage.LOADING
+	_loading_min_timer = 0.0
+	hud.call("show_loading", _world_pct, _world_ready_text)
+
+func _open_welcome_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.WELCOME
+	is_running = false
+	is_game_over = false
+	if is_instance_valid(chaser):
+		chaser.call("hide_chaser")
+	player.call("reset_player")
+	player.call("set_showcase_mode", true)
+	hud.call("show_welcome")
+
+func _open_home_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.HOME
+	is_running = false
+	is_game_over = false
+	camera_shake = 0.0
+	shield_timer = 0.0
+	magnet_timer = 0.0
+	AudioManager.set_gameplay_intensity(false)
+	if is_instance_valid(chaser):
+		chaser.call("hide_chaser")
+	player.call("reset_player")
+	player.call("set_showcase_mode", true)
+	player.call("set_pedestal_visible", false)
+	spawner.call("reset_track")
+	hud.call("show_home", total_coins, total_diamonds, best_score, _world_ready_text)
+
+func _open_mode_select_page() -> void:
+	if not _world_loaded:
+		return
+	current_page = GamePage.MODE_SELECT
+	hud.call("show_mode_select", selected_mode, total_coins, total_diamonds)
+
+func _on_mode_play_pressed(mode_id: int) -> void:
+	_apply_mode_theme(mode_id)
+	_save_data()
+	_start_run_with_intro()
+
+func _open_characters_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.CHARACTERS
+	is_running = false
+	is_game_over = false
+	AudioManager.set_gameplay_intensity(false)
+	if is_instance_valid(chaser):
+		chaser.call("hide_chaser")
+	player.call("reset_player")
+	player.call("set_showcase_mode", true)
+	player.call("set_pedestal_visible", true)
+	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
+	hud.call("show_characters", selected_character_id, total_coins, total_diamonds)
+
+func _open_upgrade_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.UPGRADE
+	is_running = false
+	player.call("reset_player")
+	player.call("set_showcase_mode", true)
+	player.call("set_pedestal_visible", true)
+	hud.call("show_upgrade", selected_character_name, upgrade_health_lvl, upgrade_speed_lvl, upgrade_defense_lvl, total_coins, total_diamonds)
+
+func _open_shop_page() -> void:
+	current_page = GamePage.SHOP
+	hud.call("show_shop", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id, 0)
+
+func _open_shop_coins_tab() -> void:
+	current_page = GamePage.SHOP
+	hud.call("show_shop", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id, 3)
+
+func _open_profile_page() -> void:
+	current_page = GamePage.PROFILE
+	hud.call("show_profile", "Player123", player_level, player_xp, total_runs, total_coins, best_score)
+
+func _open_more_page() -> void:
+	current_page = GamePage.MORE
+	var today_str: String = Time.get_date_string_from_system()
+	var can_claim: bool = (daily_claimed_day != today_str)
+	hud.call("show_more", can_claim, total_runs, best_score, total_coins)
+
+func _open_settings_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.SETTINGS
+	is_running = false
+	is_game_over = false
+	AudioManager.set_gameplay_intensity(false)
+	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
+	hud.call("show_settings")
 
 func _on_character_selected(char_id: String) -> void:
 	selected_character_id = char_id
 	player.call("select_character", char_id)
 	_save_data()
+
+func _on_upgrade_hero_pressed(stat_key: String) -> void:
+	var cost: int = 500
+	if total_coins < cost:
+		hud.call("show_toast", "Need 500 Coins to Upgrade!")
+		return
+	var upgraded: bool = false
+	match stat_key:
+		"health":
+			if upgrade_health_lvl < 10:
+				upgrade_health_lvl += 1
+				upgraded = true
+		"speed":
+			if upgrade_speed_lvl < 10:
+				upgrade_speed_lvl += 1
+				upgraded = true
+		"defense":
+			if upgrade_defense_lvl < 10:
+				upgrade_defense_lvl += 1
+				upgraded = true
+		_:
+			# Upgrade lowest stat
+			if upgrade_health_lvl <= upgrade_speed_lvl and upgrade_health_lvl <= upgrade_defense_lvl and upgrade_health_lvl < 10:
+				upgrade_health_lvl += 1
+				upgraded = true
+			elif upgrade_speed_lvl <= upgrade_defense_lvl and upgrade_speed_lvl < 10:
+				upgrade_speed_lvl += 1
+				upgraded = true
+			elif upgrade_defense_lvl < 10:
+				upgrade_defense_lvl += 1
+				upgraded = true
+
+	if upgraded:
+		total_coins -= cost
+		_apply_difficulty_tuning()
+		AudioManager.play_level_up()
+		_save_data()
+		hud.call("show_upgrade", selected_character_name, upgrade_health_lvl, upgrade_speed_lvl, upgrade_defense_lvl, total_coins, total_diamonds)
+		hud.call("show_toast", "Hero Upgraded!")
+	else:
+		hud.call("show_toast", "Max Level Reached!")
+
+func _on_shop_buy_item(item_id: String, cost: int, currency: String) -> void:
+	if currency == "coins_pack":
+		if total_diamonds >= cost:
+			total_diamonds -= cost
+			total_coins += 1000 if cost <= 20 else 3000
+			AudioManager.play_level_up()
+			_save_data()
+			hud.call("show_shop", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id, 3)
+			hud.call("show_toast", "Coins Added!")
+		else:
+			hud.call("show_toast", "Not enough Diamonds!")
+		return
+	if currency == "free_bonus":
+		total_coins += 250
+		total_diamonds += 10
+		AudioManager.play_level_up()
+		_save_data()
+		hud.call("show_shop", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id, 3)
+		hud.call("show_toast", "+250 Coins & +10 Diamonds!")
+		return
+
+	if bool(owned_items.get(item_id, false)):
+		if item_id.begins_with("char_"):
+			_on_character_selected(item_id.replace("char_", ""))
+		elif item_id.begins_with("skin_"):
+			equipped_skin = item_id
+		elif item_id.begins_with("weapon_"):
+			equipped_weapon = item_id
+		AudioManager.play_click()
+		_save_data()
+		hud.call("refresh_shop_state", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id)
+		hud.call("show_toast", "Equipped!")
+		return
+
+	var can_afford: bool = (total_coins >= cost) if currency == "coins" else (total_diamonds >= cost)
+	if not can_afford:
+		hud.call("show_toast", "Not enough %s!" % ("Coins" if currency == "coins" else "Diamonds"))
+		return
+
+	if currency == "coins":
+		total_coins -= cost
+	else:
+		total_diamonds -= cost
+	owned_items[item_id] = true
+	if item_id.begins_with("skin_"):
+		equipped_skin = item_id
+	elif item_id.begins_with("weapon_"):
+		equipped_weapon = item_id
+	elif item_id.begins_with("char_"):
+		_on_character_selected(item_id.replace("char_", ""))
+	AudioManager.play_level_up()
+	_save_data()
+	hud.call("refresh_shop_state", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id)
+	hud.call("show_toast", "Unlocked & Equipped!")
+
+func _on_claim_daily_reward() -> void:
+	var today_str: String = Time.get_date_string_from_system()
+	if daily_claimed_day == today_str:
+		hud.call("show_toast", "Already claimed today!")
+		return
+	daily_claimed_day = today_str
+	total_coins += 300
+	total_diamonds += 15
+	AudioManager.play_level_up()
+	_save_data()
+	hud.call("show_more", false, total_runs, best_score, total_coins)
+	hud.call("show_toast", "Daily Reward: +300 Coins & +15 Diamonds!")
 
 func _on_quality_changed(mode: int) -> void:
 	_low_fps_streak = 0
@@ -286,7 +565,7 @@ func _on_music_toggled(enabled: bool) -> void:
 func _on_telemetry_updated(fps: float, frame_ms: float, draw_calls: int, ram_mb: float) -> void:
 	hud.call("update_telemetry", fps, frame_ms, draw_calls, ram_mb)
 	if current_page == GamePage.PLAYING and quality_mode > 0:
-		if fps > 5.0 and fps < 42.0:
+		if fps > 5.0 and fps < 38.0:
 			_low_fps_streak += 1
 			if _low_fps_streak >= 3:
 				_low_fps_streak = 0
@@ -295,58 +574,39 @@ func _on_telemetry_updated(fps: float, frame_ms: float, draw_calls: int, ram_mb:
 		else:
 			_low_fps_streak = 0
 
-func _open_home_page() -> void:
-	get_tree().paused = false
-	current_page = GamePage.HOME
-	is_running = false
-	is_game_over = false
-	camera_shake = 0.0
-	run_speed = start_speed
-	AudioManager.set_gameplay_intensity(false)
-	player.call("reset_player")
-	player.call("set_showcase_mode", true)
-	spawner.call("reset_track")
-	hud.call("show_home", best_score, total_coins, _world_ready_text)
-
-func _open_characters_page() -> void:
-	get_tree().paused = false
-	current_page = GamePage.CHARACTERS
-	is_running = false
-	is_game_over = false
-	AudioManager.set_gameplay_intensity(false)
-	player.call("reset_player")
-	player.call("set_showcase_mode", true)
-	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
-	hud.call("show_characters", selected_character_id)
-
-func _open_settings_page() -> void:
-	get_tree().paused = false
-	current_page = GamePage.SETTINGS
-	is_running = false
-	is_game_over = false
-	AudioManager.set_gameplay_intensity(false)
-	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
-	hud.call("show_settings")
-
-func _start_run() -> void:
-	# Do NOT allow starting until 100% of 3D models are completely loaded!
+func _start_run_with_intro() -> void:
 	if not _world_loaded:
 		return
 	get_tree().paused = false
-	current_page = GamePage.PLAYING
-	is_running = true
+	current_page = GamePage.INTRO
+	_intro_timer = 0.0
+	is_running = false
 	is_game_over = false
+	revive_used_this_run = false
 	_apply_difficulty_tuning()
 	run_speed = start_speed
 	distance_traveled = 0.0
 	coins_collected = 0
 	camera_shake = 0.0
 	_low_fps_streak = 0
+	shield_timer = 6.0 if equipped_weapon == "weapon_shield_start" else 0.0
+	magnet_timer = 6.0 if equipped_weapon == "weapon_magnet_start" else 0.0
+
 	AudioManager.set_gameplay_intensity(true)
 	player.call("reset_player")
 	player.call("set_showcase_mode", false)
-	player.call("set_running_state", true, run_speed)
+	player.call("set_pedestal_visible", false)
+	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0)
 	spawner.call("reset_track")
+	spawner.call("trigger_intro_reveal")
+	if is_instance_valid(chaser):
+		chaser.call("start_chase", 5.5)
+	hud.call("show_intro", selected_mode)
+
+func _begin_active_gameplay() -> void:
+	current_page = GamePage.PLAYING
+	is_running = true
+	player.call("set_running_state", true, run_speed)
 	hud.call("show_playing")
 
 func _on_pause_pressed() -> void:
@@ -368,26 +628,113 @@ func _on_resume_pressed() -> void:
 func _on_coin_collected() -> void:
 	if not is_running or is_game_over:
 		return
-	coins_collected += 1
+	var bonus: int = 2 if equipped_weapon == "weapon_coin_boost" else 1
+	coins_collected += bonus
 	AudioManager.play_coin()
+
+func _on_shield_collected() -> void:
+	if not is_running or is_game_over:
+		return
+	shield_timer = 8.0 + float(upgrade_defense_lvl - 1) * 1.5
+	player.call("set_powerup_visuals", true, magnet_timer > 0.0)
+	AudioManager.play_powerup()
+	hud.call("show_toast", "SHIELD ACTIVE!")
+
+func _on_magnet_collected() -> void:
+	if not is_running or is_game_over:
+		return
+	magnet_timer = 9.5 + float(upgrade_speed_lvl - 1) * 1.5
+	player.call("set_powerup_visuals", shield_timer > 0.0, true)
+	AudioManager.play_powerup()
+	hud.call("show_toast", "COIN MAGNET ACTIVE!")
 
 func _on_obstacle_hit() -> void:
 	if not is_running or is_game_over:
 		return
+	# If Shield is active, smash straight through obstacle & surge WildFox chaser back!
+	if shield_timer > 0.0:
+		shield_timer = 0.0
+		camera_shake = 0.25
+		player.call("trigger_shield_burst")
+		player.call("set_powerup_visuals", false, magnet_timer > 0.0)
+		AudioManager.play_shield_break()
+		if is_instance_valid(chaser):
+			chaser.call("surge_back", 6.0)
+		hud.call("show_toast", "SHIELD SAVED YOU!")
+		return
+
+	# Offer Revive once per run before Game Over!
+	if not revive_used_this_run:
+		_trigger_revive_prompt()
+	else:
+		_trigger_game_over()
+
+func _trigger_revive_prompt() -> void:
+	current_page = GamePage.REVIVE
+	is_running = false
+	camera_shake = 0.34
+	AudioManager.play_crash()
+	AudioManager.set_gameplay_intensity(false)
+	player.call("trigger_crash")
+	if is_instance_valid(chaser):
+		chaser.call("catch_player", player.position.x)
+	hud.call("show_revive")
+
+func _on_revive_accepted() -> void:
+	revive_used_this_run = true
+	current_page = GamePage.PLAYING
+	is_running = true
+	is_game_over = false
+	shield_timer = 3.5 + float(upgrade_health_lvl - 1) * 0.5
+	spawner.call("clear_obstacles_near_player")
+	player.call("revive_player", run_speed)
+	player.call("set_powerup_visuals", true, magnet_timer > 0.0)
+	if is_instance_valid(chaser):
+		chaser.call("surge_back", 6.0)
+	AudioManager.play_revive()
+	AudioManager.set_gameplay_intensity(true)
+	hud.call("show_playing")
+	hud.call("show_toast", "REVIVED WITH SHIELD!")
+
+func _on_revive_declined() -> void:
 	_trigger_game_over()
 
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
 
+	if current_page == GamePage.LOADING:
+		_loading_min_timer += dt
+		var fake_smooth_pct: int = clampi(int(round(_loading_min_timer * 140.0)), 0, 100)
+		var display_pct: int = mini(_world_pct, fake_smooth_pct) if not _world_loaded else mini(100, fake_smooth_pct)
+		hud.call("update_loading_progress", display_pct, _world_ready_text)
+		if _world_loaded and _loading_min_timer >= 0.72:
+			_open_home_page()
+		return
+
+	if current_page == GamePage.INTRO:
+		_intro_timer += dt
+		if is_instance_valid(chaser):
+			chaser.call("update_chaser", dt, player.position, run_speed)
+		if _intro_timer >= INTRO_DURATION:
+			_begin_active_gameplay()
+
 	if current_page == GamePage.PLAYING and is_running and not is_game_over:
 		run_speed = minf(max_speed, run_speed + dt * speed_accel)
+		if shield_timer > 0.0:
+			shield_timer = maxf(0.0, shield_timer - dt)
+		if magnet_timer > 0.0:
+			magnet_timer = maxf(0.0, magnet_timer - dt)
+		player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0)
 		player.call("set_running_state", true, run_speed)
 		distance_traveled += run_speed * dt
-		spawner.call("advance_track", dt, run_speed, player.position, bool(player.get("is_sliding")))
-		var score: int = int(distance_traveled * 2.0) + coins_collected * 25
-		hud.call("update_score", score, int(distance_traveled), coins_collected, run_speed)
+		spawner.call("advance_track", dt, run_speed, player.position, bool(player.get("is_sliding")), shield_timer > 0.0, magnet_timer > 0.0)
+		if is_instance_valid(chaser):
+			chaser.call("update_chaser", dt, player.position, run_speed)
+		var score_mult: float = 1.0 + float(upgrade_health_lvl - 1) * 0.12
+		var score: int = int(distance_traveled * 2.0 * score_mult) + coins_collected * 25
+		hud.call("update_score", score, int(distance_traveled), coins_collected, shield_timer, magnet_timer)
 
-	# Smooth cinematic camera framing tailored to each page (frame-rate independent!)
+	# Smooth frame-rate independent cinematic camera framing
 	var shake_offset := Vector3.ZERO
 	if camera_shake > 0.0:
 		camera_shake = maxf(0.0, camera_shake - dt * 2.8)
@@ -402,14 +749,24 @@ func _process(delta: float) -> void:
 	var target_fov: float = 62.0
 
 	match current_page:
-		GamePage.HOME, GamePage.SETTINGS:
-			target_pos = Vector3(0.65, 2.45, 5.45)
-			target_look = Vector3(0.0, 1.50, -6.0)
-			target_fov = 62.0
-		GamePage.CHARACTERS:
-			target_pos = Vector3(0.35, 1.78, 3.65)
-			target_look = Vector3(0.0, 1.05, 0.0)
-			target_fov = 52.0
+		GamePage.WELCOME, GamePage.LOADING, GamePage.HOME, GamePage.MODE_SELECT, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS:
+			target_pos = Vector3(0.95, 2.35, 5.25)
+			target_look = Vector3(-0.35, 1.38, -4.5)
+			target_fov = 60.0
+		GamePage.CHARACTERS, GamePage.UPGRADE:
+			target_pos = Vector3(0.25, 1.72, 3.65)
+			target_look = Vector3(0.0, 1.02, 0.0)
+			target_fov = 50.0
+		GamePage.INTRO:
+			var t: float = clampf(_intro_timer / INTRO_DURATION, 0.0, 1.0)
+			var ease_t: float = t * t * (3.0 - 2.0 * t)
+			var start_p := Vector3(2.8, 2.5, -2.2)
+			var end_p := Vector3(0.0, 4.05, 6.75)
+			target_pos = start_p.lerp(end_p, ease_t)
+			var start_l := Vector3(0.0, 1.5, -18.0)
+			var end_l := Vector3(0.0, 1.60, -14.5)
+			target_look = start_l.lerp(end_l, ease_t)
+			target_fov = lerpf(68.0, 63.0, ease_t)
 		_:
 			var speed_ratio: float = clampf((run_speed - start_speed) / maxf(max_speed - start_speed, 1.0), 0.0, 1.0)
 			target_fov = 63.0 + speed_ratio * 8.0
@@ -420,8 +777,8 @@ func _process(delta: float) -> void:
 			) + shake_offset
 			target_look = Vector3(player.position.x * 0.44, 1.60 + player.position.y * 0.24, -14.5)
 
-	var fov_t: float = 1.0 - exp(-6.0 * dt)
-	var pos_t: float = 1.0 - exp(-10.0 * dt)
+	var fov_t: float = 1.0 - exp(-6.5 * dt)
+	var pos_t: float = 1.0 - exp(-10.5 * dt)
 	camera.fov = lerpf(camera.fov, target_fov, fov_t)
 	camera.position = camera.position.lerp(target_pos, pos_t)
 	camera.look_at(target_look, Vector3.UP)
@@ -431,13 +788,27 @@ func _trigger_game_over() -> void:
 	current_page = GamePage.GAME_OVER
 	is_game_over = true
 	is_running = false
-	camera_shake = 0.42
-	AudioManager.play_crash()
+	shield_timer = 0.0
+	magnet_timer = 0.0
+	player.call("set_powerup_visuals", false, false)
+	if not bool(player.get("is_crashed")):
+		camera_shake = 0.40
+		AudioManager.play_crash()
+		player.call("trigger_crash")
 	AudioManager.set_gameplay_intensity(false)
-	player.call("trigger_crash")
+	if is_instance_valid(chaser):
+		chaser.call("catch_player", player.position.x)
 
-	var final_score: int = int(distance_traveled * 2.0) + coins_collected * 25
+	var score_mult: float = 1.0 + float(upgrade_health_lvl - 1) * 0.12
+	var final_score: int = int(distance_traveled * 2.0 * score_mult) + coins_collected * 25
 	total_coins += coins_collected
+	total_runs += 1
+	player_xp += maxi(25, int(distance_traveled * 0.8))
+	while player_xp >= player_level * 500:
+		player_xp -= player_level * 500
+		player_level += 1
+		total_diamonds += 5
+
 	var is_new_best: bool = false
 	if final_score > best_score:
 		best_score = final_score
@@ -447,10 +818,27 @@ func _trigger_game_over() -> void:
 
 func _load_save_data() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load("user://temple_run_save.cfg") == OK:
+	var err: int = cfg.load("user://insta_run_save.cfg")
+	if err != OK:
+		err = cfg.load("user://temple_run_save.cfg")
+	if err == OK:
 		best_score = int(cfg.get_value("stats", "best_score", 0))
-		total_coins = int(cfg.get_value("stats", "total_coins", 0))
+		total_coins = int(cfg.get_value("stats", "total_coins", 1250))
+		total_diamonds = int(cfg.get_value("stats", "total_diamonds", 50))
+		total_runs = int(cfg.get_value("stats", "total_runs", 0))
+		player_xp = int(cfg.get_value("stats", "player_xp", 120))
+		player_level = int(cfg.get_value("stats", "player_level", 1))
 		selected_character_id = String(cfg.get_value("player", "character_id", "explorer"))
+		selected_mode = int(cfg.get_value("player", "selected_mode", 0))
+		upgrade_health_lvl = clampi(int(cfg.get_value("upgrades", "health", 1)), 1, 10)
+		upgrade_speed_lvl = clampi(int(cfg.get_value("upgrades", "speed", 1)), 1, 10)
+		upgrade_defense_lvl = clampi(int(cfg.get_value("upgrades", "defense", 1)), 1, 10)
+		equipped_skin = String(cfg.get_value("shop", "equipped_skin", "skin_classic"))
+		equipped_weapon = String(cfg.get_value("shop", "equipped_weapon", "weapon_none"))
+		daily_claimed_day = String(cfg.get_value("rewards", "daily_day", ""))
+		var saved_owned: Variant = cfg.get_value("shop", "owned", owned_items)
+		if saved_owned is Dictionary:
+			owned_items = saved_owned as Dictionary
 		quality_mode = int(cfg.get_value("settings", "quality_mode", 1))
 		difficulty_mode = int(cfg.get_value("settings", "difficulty_mode", 1))
 		show_fps = bool(cfg.get_value("settings", "show_fps", true))
@@ -460,21 +848,35 @@ func _load_save_data() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		match current_page:
-			GamePage.CHARACTERS, GamePage.SETTINGS, GamePage.GAME_OVER:
+			GamePage.MODE_SELECT, GamePage.CHARACTERS, GamePage.UPGRADE, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS, GamePage.GAME_OVER:
 				_open_home_page()
 			GamePage.PLAYING:
 				_on_pause_pressed()
 			GamePage.PAUSED:
 				_on_resume_pressed()
+			GamePage.REVIVE:
+				_on_revive_declined()
 
 func _save_data() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("stats", "best_score", best_score)
 	cfg.set_value("stats", "total_coins", total_coins)
+	cfg.set_value("stats", "total_diamonds", total_diamonds)
+	cfg.set_value("stats", "total_runs", total_runs)
+	cfg.set_value("stats", "player_xp", player_xp)
+	cfg.set_value("stats", "player_level", player_level)
 	cfg.set_value("player", "character_id", selected_character_id)
+	cfg.set_value("player", "selected_mode", selected_mode)
+	cfg.set_value("upgrades", "health", upgrade_health_lvl)
+	cfg.set_value("upgrades", "speed", upgrade_speed_lvl)
+	cfg.set_value("upgrades", "defense", upgrade_defense_lvl)
+	cfg.set_value("shop", "equipped_skin", equipped_skin)
+	cfg.set_value("shop", "equipped_weapon", equipped_weapon)
+	cfg.set_value("shop", "owned", owned_items)
+	cfg.set_value("rewards", "daily_day", daily_claimed_day)
 	cfg.set_value("settings", "quality_mode", quality_mode)
 	cfg.set_value("settings", "difficulty_mode", difficulty_mode)
 	cfg.set_value("settings", "show_fps", show_fps)
 	cfg.set_value("settings", "sound_enabled", sound_enabled)
 	cfg.set_value("settings", "music_enabled", music_enabled)
-	cfg.save("user://temple_run_save.cfg")
+	cfg.save("user://insta_run_save.cfg")

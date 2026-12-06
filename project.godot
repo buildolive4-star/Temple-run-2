@@ -2,10 +2,10 @@
 config_version=5
 
 [application]
-config/name="Temple Run 2"
+config/name="Insta Run Adventure"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
-config/icon="res://icon.svg"
+config/icon="res://assets/textures/game_logo.png"
 
 [autoload]
 QualityManager="*res://scripts/quality_manager.gd"
@@ -34,4 +34,4 @@ renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 textures/default_filters/anisotropic_filtering_level=1
 anti_aliasing/quality/msaa_3d=0
-scaling_3d/scale=0.75
+scaling_3d/scale=0.68

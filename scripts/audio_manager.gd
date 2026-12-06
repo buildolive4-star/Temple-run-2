@@ -116,3 +116,20 @@ func play_crash() -> void:
 
 func play_click() -> void:
 	_play_sfx(_stream_click, -5.5, 1.0)
+
+func play_powerup() -> void:
+	_play_sfx(_stream_coin, -1.5, 1.38)
+	_play_sfx(_stream_jump, -5.5, 1.28)
+
+func play_shield_break() -> void:
+	_play_sfx(_stream_crash, -5.0, 1.45)
+	_play_sfx(_stream_swipe, -3.0, 0.82)
+
+func play_level_up() -> void:
+	_play_sfx(_stream_coin, -1.5, 1.25)
+	_play_sfx(_stream_click, -3.5, 1.35)
+
+func play_revive() -> void:
+	_play_sfx(_stream_jump, -2.5, 1.32)
+	_play_sfx(_stream_coin, -2.5, 1.48)
+

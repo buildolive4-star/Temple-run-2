@@ -36,7 +36,14 @@ const ENV_MODEL_KEYWORDS: Array[String] = [
 	"tori",
 	"torii",
 	"japanese",
-	"twisted"
+	"twisted",
+	"shild",
+	"shield",
+	"magnet",
+	"goblin",
+	"wildfox",
+	"fox",
+	"caps"
 ]
 
 const LANE_WIDTH: float = 2.7
@@ -87,6 +94,21 @@ var _dust_mat: StandardMaterial3D
 var _dust_mesh: SphereMesh
 var _was_on_floor: bool = true
 
+# Powerup body energy effects (Shield dome + Magnet rings) & Golden Showcase Pedestal
+var _shield_aura: Node3D
+var _shield_ring_a: MeshInstance3D
+var _shield_ring_b: MeshInstance3D
+var _magnet_aura: Node3D
+var _magnet_ring: MeshInstance3D
+var _magnet_orb_a: MeshInstance3D
+var _magnet_orb_b: MeshInstance3D
+var _showcase_pedestal: Node3D
+var _pedestal_ring: MeshInstance3D
+var _shield_visual_on: bool = false
+var _magnet_visual_on: bool = false
+var _aura_time: float = 0.0
+var _shield_burst_timer: float = 0.0
+
 var _touch_start: Vector2 = Vector2.ZERO
 var _touch_active: bool = false
 
@@ -107,6 +129,7 @@ func _ready() -> void:
 	add_child(model_pivot)
 
 	_build_ground_blob_shadow()
+	_build_powerup_auras_and_pedestal()
 
 	_dust_mat = StandardMaterial3D.new()
 	_dust_mat.albedo_color = Color(0.86, 0.77, 0.62, 0.70)
@@ -537,10 +560,155 @@ func _build_fallback_explorer() -> void:
 	fallback_mesh.material_override = mat
 	model_pivot.add_child(fallback_mesh)
 
+func _build_powerup_auras_and_pedestal() -> void:
+	# 1. Cyan Protective Shield Energy Bubble + Orbiting Rings
+	_shield_aura = Node3D.new()
+	_shield_aura.visible = false
+	_shield_aura.position = Vector3(0.0, 0.98, 0.0)
+
+	var dome_mesh := SphereMesh.new()
+	dome_mesh.radius = 1.08
+	dome_mesh.height = 2.16
+	dome_mesh.radial_segments = 16
+	dome_mesh.rings = 8
+	var dome_mat := StandardMaterial3D.new()
+	dome_mat.albedo_color = Color(0.18, 0.86, 1.0, 0.24)
+	dome_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dome_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dome_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var dome_mi := MeshInstance3D.new()
+	dome_mi.mesh = dome_mesh
+	dome_mi.material_override = dome_mat
+	dome_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shield_aura.add_child(dome_mi)
+
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.96
+	ring_mesh.outer_radius = 1.06
+	ring_mesh.rings = 18
+	ring_mesh.ring_segments = 6
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(0.32, 0.96, 1.0, 0.85)
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shield_ring_a = MeshInstance3D.new()
+	_shield_ring_a.mesh = ring_mesh
+	_shield_ring_a.material_override = ring_mat
+	_shield_ring_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shield_aura.add_child(_shield_ring_a)
+
+	_shield_ring_b = MeshInstance3D.new()
+	_shield_ring_b.mesh = ring_mesh
+	_shield_ring_b.material_override = ring_mat
+	_shield_ring_b.rotation_degrees = Vector3(68.0, 0.0, 35.0)
+	_shield_ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shield_aura.add_child(_shield_ring_b)
+	add_child(_shield_aura)
+
+	# 2. Golden-Magenta Coin Magnet Energy Aura + Orbiting Sparks
+	_magnet_aura = Node3D.new()
+	_magnet_aura.visible = false
+	_magnet_aura.position = Vector3(0.0, 1.02, 0.0)
+
+	var mag_ring_mesh := TorusMesh.new()
+	mag_ring_mesh.inner_radius = 0.84
+	mag_ring_mesh.outer_radius = 0.94
+	mag_ring_mesh.rings = 18
+	mag_ring_mesh.ring_segments = 6
+	var mag_mat := StandardMaterial3D.new()
+	mag_mat.albedo_color = Color(1.0, 0.78, 0.14, 0.86)
+	mag_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mag_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_magnet_ring = MeshInstance3D.new()
+	_magnet_ring.mesh = mag_ring_mesh
+	_magnet_ring.material_override = mag_mat
+	_magnet_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_magnet_aura.add_child(_magnet_ring)
+
+	var orb_mesh := SphereMesh.new()
+	orb_mesh.radius = 0.14
+	orb_mesh.height = 0.28
+	orb_mesh.radial_segments = 8
+	orb_mesh.rings = 4
+	var orb_mat := StandardMaterial3D.new()
+	orb_mat.albedo_color = Color(1.0, 0.26, 0.72, 0.92)
+	orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_magnet_orb_a = MeshInstance3D.new()
+	_magnet_orb_a.mesh = orb_mesh
+	_magnet_orb_a.material_override = orb_mat
+	_magnet_orb_a.position = Vector3(0.95, 0.15, 0.0)
+	_magnet_orb_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_magnet_aura.add_child(_magnet_orb_a)
+
+	_magnet_orb_b = MeshInstance3D.new()
+	_magnet_orb_b.mesh = orb_mesh
+	_magnet_orb_b.material_override = orb_mat
+	_magnet_orb_b.position = Vector3(-0.95, -0.15, 0.0)
+	_magnet_orb_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_magnet_aura.add_child(_magnet_orb_b)
+	add_child(_magnet_aura)
+
+	# 3. Glowing Circular Golden Pedestal (Character Select & Upgrade Showcase)
+	_showcase_pedestal = Node3D.new()
+	_showcase_pedestal.visible = false
+	var disc := CylinderMesh.new()
+	disc.top_radius = 1.25
+	disc.bottom_radius = 1.42
+	disc.height = 0.16
+	disc.radial_segments = 24
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.albedo_color = Color(0.88, 0.64, 0.16)
+	disc_mat.metallic = 0.65
+	disc_mat.roughness = 0.28
+	disc_mat.emission_enabled = true
+	disc_mat.emission = Color(0.95, 0.68, 0.12)
+	disc_mat.emission_energy_multiplier = 0.45
+	var disc_mi := MeshInstance3D.new()
+	disc_mi.mesh = disc
+	disc_mi.material_override = disc_mat
+	disc_mi.position = Vector3(0.0, -0.06, 0.0)
+	disc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_showcase_pedestal.add_child(disc_mi)
+
+	var glow_ring := TorusMesh.new()
+	glow_ring.inner_radius = 1.24
+	glow_ring.outer_radius = 1.38
+	glow_ring.rings = 24
+	glow_ring.ring_segments = 6
+	var glow_mat := StandardMaterial3D.new()
+	glow_mat.albedo_color = Color(1.0, 0.88, 0.34, 0.85)
+	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pedestal_ring = MeshInstance3D.new()
+	_pedestal_ring.mesh = glow_ring
+	_pedestal_ring.material_override = glow_mat
+	_pedestal_ring.position = Vector3(0.0, 0.05, 0.0)
+	_pedestal_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_showcase_pedestal.add_child(_pedestal_ring)
+	add_child(_showcase_pedestal)
+
+func set_pedestal_visible(show_pedestal: bool) -> void:
+	if is_instance_valid(_showcase_pedestal):
+		_showcase_pedestal.visible = show_pedestal
+
+func set_powerup_visuals(shield_on: bool, magnet_on: bool) -> void:
+	_shield_visual_on = shield_on
+	_magnet_visual_on = magnet_on
+	if is_instance_valid(_shield_aura):
+		_shield_aura.visible = shield_on or (_shield_burst_timer > 0.0)
+	if is_instance_valid(_magnet_aura):
+		_magnet_aura.visible = magnet_on
+
+func trigger_shield_burst() -> void:
+	_shield_burst_timer = 0.45
+	_spawn_dust_burst(5)
+
 func set_showcase_mode(enabled: bool) -> void:
 	showcase_mode = enabled
 	if not enabled:
 		showcase_yaw = 0.0
+		set_pedestal_visible(false)
 
 func reset_player() -> void:
 	current_lane = 0
@@ -555,6 +723,10 @@ func reset_player() -> void:
 	crash_timer = 0.0
 	run_cycle = 0.0
 	_was_on_floor = true
+	_shield_visual_on = false
+	_magnet_visual_on = false
+	_shield_burst_timer = 0.0
+	set_powerup_visuals(false, false)
 	_set_collider_slide(false)
 	model_pivot.position = Vector3.ZERO
 	model_pivot.rotation = Vector3.ZERO
@@ -562,11 +734,27 @@ func reset_player() -> void:
 	if skeleton != null:
 		skeleton.reset_bone_poses()
 
+func revive_player(speed: float) -> void:
+	is_crashed = false
+	is_running_active = true
+	is_sliding = false
+	slide_timer = 0.0
+	crash_timer = 0.0
+	velocity = Vector3.ZERO
+	position.y = 0.05
+	current_run_speed = speed
+	_set_collider_slide(false)
+	model_pivot.position = Vector3.ZERO
+	model_pivot.rotation = Vector3.ZERO
+	_shield_burst_timer = 0.55
+	_spawn_dust_burst(6)
+
 func set_running_state(active: bool, speed: float) -> void:
 	is_running_active = active
 	current_run_speed = speed
 	if active:
 		showcase_mode = false
+		set_pedestal_visible(false)
 
 func trigger_crash() -> void:
 	is_crashed = true
@@ -657,10 +845,12 @@ func _init_dust_pool() -> void:
 
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
+	_aura_time += dt
 	if _dust_nodes.is_empty():
 		_init_dust_pool()
 	_update_dust(dt)
 	_update_blob_shadow()
+	_update_powerup_auras(dt)
 
 	if is_crashed:
 		crash_timer += dt
@@ -917,3 +1107,39 @@ func _update_dust(dt: float) -> void:
 		var s: float = maxf(0.05, life / 0.36)
 		n.scale = Vector3(s, s, s)
 		d["life"] = life
+
+func _update_powerup_auras(dt: float) -> void:
+	if _shield_burst_timer > 0.0:
+		_shield_burst_timer = maxf(0.0, _shield_burst_timer - dt)
+	if is_instance_valid(_shield_aura):
+		var show_sh: bool = _shield_visual_on or (_shield_burst_timer > 0.0)
+		_shield_aura.visible = show_sh
+		if show_sh:
+			var pulse: float = 1.0 + sin(_aura_time * 7.5) * 0.06
+			if _shield_burst_timer > 0.0:
+				pulse += (_shield_burst_timer / 0.45) * 0.45
+			_shield_aura.scale = Vector3(pulse, pulse, pulse)
+			if is_instance_valid(_shield_ring_a):
+				_shield_ring_a.rotation.y += dt * 4.2
+				_shield_ring_a.rotation.x = sin(_aura_time * 3.0) * 0.55
+			if is_instance_valid(_shield_ring_b):
+				_shield_ring_b.rotation.z -= dt * 3.6
+				_shield_ring_b.rotation.y -= dt * 2.8
+	if is_instance_valid(_magnet_aura):
+		_magnet_aura.visible = _magnet_visual_on
+		if _magnet_visual_on:
+			_magnet_aura.rotation.y += dt * 5.2
+			var mp: float = 1.0 + sin(_aura_time * 8.5) * 0.08
+			_magnet_aura.scale = Vector3(mp, mp, mp)
+			if is_instance_valid(_magnet_ring):
+				_magnet_ring.rotation.x = sin(_aura_time * 4.5) * 0.45
+			if is_instance_valid(_magnet_orb_a):
+				_magnet_orb_a.position.y = sin(_aura_time * 6.0) * 0.42
+			if is_instance_valid(_magnet_orb_b):
+				_magnet_orb_b.position.y = -sin(_aura_time * 6.0) * 0.42
+	if is_instance_valid(_showcase_pedestal) and _showcase_pedestal.visible:
+		if is_instance_valid(_pedestal_ring):
+			_pedestal_ring.rotation.y += dt * 1.4
+			var gp: float = 1.0 + sin(_aura_time * 3.2) * 0.03
+			_pedestal_ring.scale = Vector3(gp, 1.0, gp)
+
