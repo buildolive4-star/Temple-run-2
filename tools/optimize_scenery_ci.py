@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """
-CI-only mobile optimizer for Insta Run Adventure Android APK (Rock-Solid 60 FPS + HD quality).
-- Bulletproof Blender 3.x & 4.x compatibility (handles multi-user meshes so decimation NEVER skips!).
-- Playable Characters (Explorer, Soldier, Werewolf): 100% UNTOUCHED (full rig + 1K HD textures).
-- Rigged Obstacles (Pink Crystal, Fantasy Goblin): optimized to mobile skinning budgets while
-  PRESERVING 100% of skeletons, vertex weights & animations (with rig safety guard!).
-- Powerups (Shield, Magnet, Coin): crisp ultra-light mobile meshes (~1K-1.8K tris + 512px tex).
-- Heavy Static Scenery (Mandir, Trees, Bamboo, Rocks, Tree Arch, Twisted Tree, Demon Gate):
-  decimated to strict mobile AAA budgets (1K-6.5K tris) with crisp 512px-1K textures AND
-  foliage BLEND->MASK conversion to eliminate mobile GPU alpha overdraw!
+CI-only ultra-smooth 60 FPS mobile optimizer for Insta Run Adventure Android APK.
+- Bulletproof Blender 3.x & 4.x compatibility (handles multi-user meshes & joins multi-mesh static props).
+- Tightens EVERY single GLB (including heavy 18K-29K skinned characters/obstacles and 20-mesh fire/shield props)
+  to true mobile AAA poly & VRAM budgets while keeping 100% of rigs, animations, and crisp PBR textures!
+- Converts foliage BLEND->CLIP and compresses opaque textures cleanly so Adreno/Mali GPUs lock 60 FPS.
 """
 import json
 import struct
@@ -29,11 +25,29 @@ target_tris = int(argv[2])
 max_tex_size = int(argv[3])
 keep_rig = (argv[4] == "1")
 alpha_to_clip = (argv[5] == "1")
+join_static = (argv[6] == "1")
+use_jpeg = (argv[7] == "1")
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src_path)
 
 meshes = [o for o in bpy.context.scene.objects if o.type == "MESH" and o.data is not None]
+
+# Join multi-mesh static props (e.g. 9-mesh Shield) into ONE single draw call!
+if join_static and (not keep_rig) and len(meshes) > 1:
+    try:
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in meshes:
+            if o.data.users > 1:
+                o.data = o.data.copy()
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
+        bpy.ops.object.join()
+        meshes = [o for o in bpy.context.scene.objects if o.type == "MESH" and o.data is not None]
+        print(f"[MobileOpt] Joined static meshes -> {len(meshes)} mesh(es)")
+    except Exception as je:
+        print(f"[MobileOpt] Join note: {je}")
+
 total_tris = 0
 for obj in meshes:
     try:
@@ -43,22 +57,20 @@ for obj in meshes:
         pass
 
 if total_tris > target_tris and total_tris > 0:
-    ratio = max(0.015, min(1.0, float(target_tris) / float(total_tris)))
+    ratio = max(0.012, min(1.0, float(target_tris) / float(total_tris)))
     for obj in meshes:
         try:
-            # CRITICAL FIX: make multi-user mesh data single-user so modifier_apply NEVER fails!
             if obj.data.users > 1:
                 obj.data = obj.data.copy()
             obj.data.calc_loop_triangles()
             obj_tris = len(obj.data.loop_triangles)
-            if obj_tris < 120:
+            if obj_tris < 100:
                 continue
 
             bpy.ops.object.select_all(action="DESELECT")
             bpy.context.view_layer.objects.active = obj
             obj.select_set(True)
 
-            # Put Decimate ABOVE Armature so vertex weights & bone skinning stay 100% intact!
             mod = obj.modifiers.new(name="MobileDecimate", type="DECIMATE")
             mod.decimate_type = "COLLAPSE"
             mod.ratio = ratio
@@ -113,8 +125,21 @@ for obj in meshes:
 
 print(f"[MobileOpt] {src_path}: {total_tris:,} -> {after_tris:,} tris | max_tex={max_tex_size} | keep_rig={keep_rig}")
 
+img_fmt = "JPEG" if use_jpeg else "AUTO"
 exported = False
 for kwargs in (
+    dict(
+        filepath=dst_path,
+        export_format="GLB",
+        export_apply=(not keep_rig),
+        export_skins=keep_rig,
+        export_animations=keep_rig,
+        export_texcoords=True,
+        export_normals=True,
+        export_materials="EXPORT",
+        export_image_format=img_fmt,
+        export_jpeg_quality=85,
+    ),
     dict(
         filepath=dst_path,
         export_format="GLB",
@@ -165,79 +190,68 @@ def inspect_glb(path: Path):
 
 
 def get_optimization_plan(name_lower: str, info: dict):
-    # 1. Playable Hero Characters: NEVER touch (keep 100% original rig & 1K HD textures!)
-    if any(k in name_lower for k in ("explorer", "soldier", "werewolf", "male modell")):
+    # 1. Playable Heroes (Explorer & Soldier): crisp 6,200 tris + 1024px HD textures (3x faster mobile skinning!)
+    if any(k in name_lower for k in ("explorer", "soldier", "male modell")):
+        if info["tris"] > 7200 or info["size_mb"] > 1.8:
+            return {"target_tris": 6200, "max_tex": 1024, "keep_rig": True, "alpha_clip": False, "join": False, "jpeg": True}
         return None
 
-    # 2. Animated Fire Obstacle: preserve 100% original animation tracks & alpha glow!
+    # 2. Werewolf / WildFox Chaser: 19K -> 3,400 tris + 512px tex, keep 100% skeleton!
+    if any(k in name_lower for k in ("werewolf", "wildfox", "wolf", "fox")):
+        if info["tris"] > 4200 or info["size_mb"] > 1.0:
+            return {"target_tris": 3400, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False, "join": False, "jpeg": True}
+        return None
+
+    # 3. Animated Fire Obstacle: keep animations & alpha glow, compress 7 huge textures to 256px + 2,200 tris!
     if "fire" in name_lower:
-        if info["anims"] > 0 or info["skins"] > 0:
-            return None
-        if info["tris"] > 4500:
-            return {"target_tris": 3800, "max_tex": 512, "keep_rig": False, "alpha_clip": False}
-        return None
+        return {"target_tris": 2200, "max_tex": 256, "keep_rig": True, "alpha_clip": False, "join": False, "jpeg": False}
 
-    # 3. Rigged Fantasy Goblin Obstacle: crisp mobile rig (~4,000 tris + 512px tex, keep skeleton!)
+    # 4. Rigged Fantasy Goblin Obstacle: 9.5K -> 2,600 tris + 512px tex, keep 100% Mixamo skeleton!
     if "goblin" in name_lower:
-        if info["tris"] > 5500:
-            return {"target_tris": 4000, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False}
-        return None
+        return {"target_tris": 2600, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False, "join": False, "jpeg": True}
 
-    # 4. WildFox Chaser (if uploaded): crisp mobile rig (~5,500 tris + 512px tex, keep skeleton!)
-    if "wildfox" in name_lower or "fox" in name_lower:
-        if info["tris"] > 7000:
-            return {"target_tris": 5500, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False}
-        return None
-
-    # 5. Rigged Pink Crystal Obstacle: 29K -> 4,500 tris while PRESERVING skeleton + 512px texture!
+    # 5. Rigged Pink Crystal Obstacle: 29K -> 2,200 tris + 512px tex, keep 100% skeleton!
     if "crystal" in name_lower:
-        if info["tris"] > 6000:
-            return {"target_tris": 4500, "max_tex": 512, "keep_rig": info["skins"] > 0, "alpha_clip": False}
-        return None
+        return {"target_tris": 2200, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False, "join": False, "jpeg": True}
 
-    # 6. Powerups & Coins (Shield, Magnet, Stylized Coin): ultra-clean 1K-1.8K tris + 512px tex!
+    # 6. Powerups & Coins: Shield joined from 9 meshes -> 1 mesh (900 tris, 256px)!
     if "coin" in name_lower:
-        if info["tris"] > 1000:
-            return {"target_tris": 800, "max_tex": 512, "keep_rig": False, "alpha_clip": False}
+        if info["tris"] > 600 or info["size_mb"] > 0.2:
+            return {"target_tris": 450, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
         return None
-    if any(k in name_lower for k in ("shild", "shield", "magnet", "caps")):
-        if info["tris"] > 2200:
-            return {"target_tris": 1800, "max_tex": 512, "keep_rig": False, "alpha_clip": False}
+    if any(k in name_lower for k in ("shild", "shield", "caps")):
+        return {"target_tris": 900, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
+    if "magnet" in name_lower:
+        if info["tris"] > 500:
+            return {"target_tris": 400, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
         return None
 
-    # 7. Foreground Close-Up Obstacles (Tree Arch, Twisted Tree, Torii Gate): strict 2.4K-4.0K tris!
+    # 7. Foreground Close-Up Obstacles: strict 1.3K-1.8K tris + 512px textures!
     if "tori" in name_lower or "torii" in name_lower or "japanese" in name_lower:
-        if info["tris"] > 4500:
-            return {"target_tris": 3800, "max_tex": 512, "keep_rig": False, "alpha_clip": False}
-        return None
+        return {"target_tris": 1600, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
     if "tree arch" in name_lower or "tree_arch" in name_lower:
-        return {"target_tris": 2600, "max_tex": 512, "keep_rig": False, "alpha_clip": True}
+        return {"target_tris": 1400, "max_tex": 512, "keep_rig": False, "alpha_clip": True, "join": True, "jpeg": False}
     if "twisted" in name_lower:
-        return {"target_tris": 2400, "max_tex": 512, "keep_rig": False, "alpha_clip": True}
+        return {"target_tris": 1300, "max_tex": 512, "keep_rig": False, "alpha_clip": True, "join": True, "jpeg": False}
 
-    # 8. Hero Demon Temple Gate: crisp 6,500 tris + 1K HD texture!
+    # 8. Hero Demon Temple Gate: crisp 3,200 tris + 512px texture!
     if "tripo demo" in name_lower or "gate" in name_lower:
-        if info["tris"] > 7500:
-            return {"target_tris": 6500, "max_tex": 1024, "keep_rig": False, "alpha_clip": False}
-        return None
+        return {"target_tris": 3200, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
 
-    # 9. Any other rigged/animated model: leave untouched so animations stay 100% intact
-    if info["skins"] > 0 or info["anims"] > 0:
-        return None
-
-    # 10. Grand Hindu Mandir Landmark: crisp 3,500 tris + 512px textures -> super sharp & blazing fast!
+    # 9. Grand Hindu Mandir Landmark: crisp 2,200 tris + 512px texture!
     if "deities" in name_lower or "hindu" in name_lower or "mandir" in name_lower:
-        return {"target_tris": 3500, "max_tex": 512, "keep_rig": False, "alpha_clip": False}
+        return {"target_tris": 2200, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
 
-    # 11. Static Background Scenery: strict mobile 60 FPS budgets + alpha-clip foliage!
+    # 10. Static Background Scenery: ultra-light 60 FPS budgets!
     if "rock" in name_lower:
-        return {"target_tris": 1000, "max_tex": 512, "keep_rig": False, "alpha_clip": False}
+        return {"target_tris": 600, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
     if "bamboo" in name_lower or "bambusa" in name_lower:
-        return {"target_tris": 1800, "max_tex": 512, "keep_rig": False, "alpha_clip": True}
+        return {"target_tris": 1200, "max_tex": 512, "keep_rig": False, "alpha_clip": True, "join": True, "jpeg": False}
     if "tree" in name_lower or "樱花" in name_lower or "sakura" in name_lower:
-        return {"target_tris": 2200, "max_tex": 512, "keep_rig": False, "alpha_clip": True}
-    if info["tris"] > 4000:
-        return {"target_tris": 3000, "max_tex": 512, "keep_rig": False, "alpha_clip": False}
+        return {"target_tris": 1300, "max_tex": 512, "keep_rig": False, "alpha_clip": True, "join": True, "jpeg": False}
+
+    if info["tris"] > 2500 or info["size_mb"] > 1.0:
+        return {"target_tris": 2000, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False, "join": False, "jpeg": True}
     return None
 
 
@@ -252,7 +266,7 @@ def main() -> None:
             f"[Inspect] {f.name} | {info['size_mb']:.2f}MB | tris={info['tris']:,} | skins={info['skins']} | anims={info['anims']}"
         )
         if plan is None:
-            print("  -> PRESERVED AT 100% ORIGINAL HD QUALITY")
+            print("  -> ALREADY ULTRA-LIGHT")
         else:
             jobs.append((f, info, plan))
 
@@ -267,7 +281,7 @@ def main() -> None:
         for glb_path, orig_info, plan in jobs:
             tmp_out = glb_path.with_suffix(".opt.glb")
             print(
-                f"[MobileOpt] Optimizing {glb_path.name}: {orig_info['tris']:,} -> {plan['target_tris']:,} tris (tex={plan['max_tex']}px, keep_rig={plan['keep_rig']}, clip={plan['alpha_clip']})..."
+                f"[MobileOpt] Optimizing {glb_path.name}: {orig_info['tris']:,} -> {plan['target_tris']:,} tris (tex={plan['max_tex']}px, rig={plan['keep_rig']}, join={plan['join']})..."
             )
             res = subprocess.run(
                 [
@@ -282,6 +296,8 @@ def main() -> None:
                     str(plan["max_tex"]),
                     "1" if plan["keep_rig"] else "0",
                     "1" if plan["alpha_clip"] else "0",
+                    "1" if plan["join"] else "0",
+                    "1" if plan["jpeg"] else "0",
                 ],
                 check=False,
                 capture_output=True,
@@ -293,14 +309,14 @@ def main() -> None:
                         print("  ", line)
             if res.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 1000:
                 new_info = inspect_glb(tmp_out)
-                if plan["keep_rig"] and (not new_info or (orig_info["skins"] > 0 and new_info["skins"] == 0)):
-                    print(f"  -> Rig safety guard triggered for {glb_path.name}, keeping original.")
+                if plan["keep_rig"] and (not new_info or (orig_info["skins"] > 0 and new_info["skins"] == 0) or (orig_info["anims"] > 0 and new_info["anims"] == 0)):
+                    print(f"  -> Rig/Anim safety guard triggered for {glb_path.name}, keeping original.")
                     tmp_out.unlink()
                 else:
                     tmp_out.replace(glb_path)
                     if new_info:
                         print(
-                            f"  -> SUCCESS: {glb_path.name} now {new_info['size_mb']:.2f}MB | tris={new_info['tris']:,} | skins={new_info['skins']}"
+                            f"  -> SUCCESS: {glb_path.name} now {new_info['size_mb']:.2f}MB | tris={new_info['tris']:,} | skins={new_info['skins']} | anims={new_info['anims']}"
                         )
             else:
                 print(f"  -> WARNING: Blender returned {res.returncode} for {glb_path.name}, keeping original.")

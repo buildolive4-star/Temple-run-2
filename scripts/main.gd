@@ -32,16 +32,18 @@ var sun_light: DirectionalLight3D
 var sky_backdrop: MeshInstance3D
 var sky_mat_ref: StandardMaterial3D
 var _sky_tex_aspect: float = 0.5628
+var _last_sky_fov: float = -1.0
+var _last_vp_size: Vector2 = Vector2.ZERO
 var hud: CanvasLayer
 
 var current_page: GamePage = GamePage.WELCOME
 var is_running: bool = false
 var is_game_over: bool = false
 
-var run_speed: float = 16.5
-var start_speed: float = 16.5
-var max_speed: float = 29.0
-var speed_accel: float = 0.28
+var run_speed: float = 18.8
+var start_speed: float = 18.8
+var max_speed: float = 32.5
+var speed_accel: float = 0.32
 
 var distance_traveled: float = 0.0
 var run_score_float: float = 0.0
@@ -83,21 +85,26 @@ var magnet_timer: float = 0.0
 var boost_timer: float = 0.0
 var mult_timer: float = 0.0
 var revive_used_this_run: bool = false
+var _vis_sh: bool = false
+var _vis_mg: bool = false
+var _vis_bs: bool = false
+var _vis_mx: bool = false
 
-# Loading & 3.6s Cinematic Jungle Tour state
+# Loading & 3.0s Forward Scenic Jungle Tour state
 var _world_loaded: bool = false
 var _world_pct: int = 0
 var _world_ready_text: String = "Loading 3D Models... 0%"
 var _loading_min_timer: float = 0.0
 var _intro_timer: float = 0.0
 var _intro_phase: int = -1
-const INTRO_DURATION: float = 3.6
+var _intro_chaser_started: bool = false
+const INTRO_DURATION: float = 3.0
 var _low_fps_streak: int = 0
 var _is_exiting: bool = false
 
 func _ready() -> void:
 	process_priority = 10
-	Engine.max_fps = 0
+	Engine.max_fps = 60
 	# Critical Android lifecycle safety: prevent abrupt native quit/relaunch locks
 	get_tree().set_auto_accept_quit(false)
 	get_tree().set_quit_on_go_back(false)
@@ -121,9 +128,9 @@ func _apply_quality_mode(mode: int) -> void:
 	var vp: Viewport = get_viewport()
 	if vp != null:
 		match quality_mode:
-			0: vp.scaling_3d_scale = 0.58
-			1: vp.scaling_3d_scale = 0.68
-			_: vp.scaling_3d_scale = 0.84
+			0: vp.scaling_3d_scale = 0.54
+			1: vp.scaling_3d_scale = 0.60
+			_: vp.scaling_3d_scale = 0.76
 	if is_instance_valid(world_env) and world_env.environment != null:
 		world_env.environment.fog_enabled = (quality_mode >= 2)
 	if is_instance_valid(spawner):
@@ -133,17 +140,17 @@ func _apply_difficulty_tuning() -> void:
 	var speed_bonus: float = float(upgrade_speed_lvl - 1) * 0.45
 	match difficulty_mode:
 		0:
-			start_speed = 14.5 + speed_bonus * 0.5
-			max_speed = 24.5 + speed_bonus
-			speed_accel = 0.22
-		1:
 			start_speed = 16.5 + speed_bonus * 0.5
-			max_speed = 29.0 + speed_bonus
-			speed_accel = 0.28
+			max_speed = 27.0 + speed_bonus
+			speed_accel = 0.25
+		1:
+			start_speed = 18.8 + speed_bonus * 0.5
+			max_speed = 32.5 + speed_bonus
+			speed_accel = 0.32
 		_:
-			start_speed = 19.0 + speed_bonus * 0.5
-			max_speed = 34.0 + speed_bonus
-			speed_accel = 0.38
+			start_speed = 21.5 + speed_bonus * 0.5
+			max_speed = 37.0 + speed_bonus
+			speed_accel = 0.42
 
 func _setup_environment_and_lights() -> void:
 	var env := Environment.new()
@@ -212,7 +219,7 @@ func _setup_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 62.0
 	camera.near = 0.2
-	camera.far = 175.0
+	camera.far = 115.0
 	camera.position = Vector3(0.8, 2.4, 4.9)
 	add_child(camera)
 	camera.current = true
@@ -243,11 +250,11 @@ func _setup_sky_backdrop() -> void:
 	sky_backdrop.mesh = quad
 	sky_backdrop.material_override = sky_mat_ref
 	sky_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sky_backdrop.position = Vector3(0.0, 0.0, -158.0)
+	sky_backdrop.position = Vector3(0.0, 0.0, -108.0)
 	camera.add_child(sky_backdrop)
-	_update_sky_backdrop_transform()
+	_update_sky_backdrop_transform(true)
 
-func _update_sky_backdrop_transform() -> void:
+func _update_sky_backdrop_transform(force: bool = false) -> void:
 	if not is_instance_valid(sky_backdrop) or not is_instance_valid(camera):
 		return
 	var vp: Viewport = get_viewport()
@@ -256,7 +263,11 @@ func _update_sky_backdrop_transform() -> void:
 	var vp_size: Vector2 = vp.get_visible_rect().size
 	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
 		return
-	var dist: float = 158.0
+	if not force and absf(camera.fov - _last_sky_fov) < 0.05 and vp_size.is_equal_approx(_last_vp_size):
+		return
+	_last_sky_fov = camera.fov
+	_last_vp_size = vp_size
+	var dist: float = 108.0
 	var frust_h: float = 2.0 * dist * tan(deg_to_rad(camera.fov * 0.5)) * 1.05
 	var frust_w: float = frust_h * (vp_size.x / vp_size.y)
 	var quad_w: float = maxf(frust_w, frust_h * _sky_tex_aspect)
@@ -347,6 +358,20 @@ func _on_get_started_pressed() -> void:
 	_loading_min_timer = 0.0
 	hud.call("show_loading", _world_pct, _world_ready_text)
 
+func _sync_powerup_visuals(force: bool = false) -> void:
+	var sh: bool = shield_timer > 0.0
+	var mg: bool = magnet_timer > 0.0
+	var bs: bool = boost_timer > 0.0
+	var mx: bool = mult_timer > 0.0
+	if not force and sh == _vis_sh and mg == _vis_mg and bs == _vis_bs and mx == _vis_mx:
+		return
+	_vis_sh = sh
+	_vis_mg = mg
+	_vis_bs = bs
+	_vis_mx = mx
+	if is_instance_valid(player):
+		player.call("set_powerup_visuals", sh, mg, bs, mx)
+
 func _open_welcome_page() -> void:
 	get_tree().paused = false
 	current_page = GamePage.WELCOME
@@ -354,6 +379,8 @@ func _open_welcome_page() -> void:
 	is_game_over = false
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
+	if is_instance_valid(spawner):
+		spawner.call("set_animations_active", false)
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", false)
@@ -375,7 +402,9 @@ func _open_home_page() -> void:
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", false)
+	_sync_powerup_visuals(true)
 	spawner.call("reset_track")
+	spawner.call("set_animations_active", false)
 	hud.call("show_home", total_coins, total_diamonds, best_score, _world_ready_text)
 
 func _open_mode_select_page() -> void:
@@ -596,6 +625,7 @@ func _start_run_with_intro() -> void:
 	current_page = GamePage.INTRO
 	_intro_timer = 0.0
 	_intro_phase = -1
+	_intro_chaser_started = false
 	is_running = false
 	is_game_over = false
 	revive_used_this_run = false
@@ -615,18 +645,20 @@ func _start_run_with_intro() -> void:
 	player.call("reset_player")
 	player.call("set_showcase_mode", false)
 	player.call("set_pedestal_visible", false)
-	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, false, false)
+	_sync_powerup_visuals(true)
 	spawner.call("reset_track")
 	spawner.call("trigger_intro_reveal")
+	spawner.call("set_animations_active", true)
+	# Delay chaser entrance until Phase 2 (2.15s) for dramatic reveal & max FPS during tour
 	if is_instance_valid(chaser):
-		chaser.call("start_chase", 5.8)
+		chaser.call("hide_chaser")
 
-	# Snap camera immediately to high aerial Jungle Panorama so the 3.6s Tour opens dramatically!
+	# Snap camera immediately to high forward-looking Jungle Panorama so the 3.0s Tour showcases the temple avenue & sunrise!
 	if is_instance_valid(camera):
-		camera.position = Vector3(-8.5, 11.2, -56.0)
-		camera.fov = 72.0
-		camera.look_at(Vector3(0.0, 2.8, -22.0), Vector3.UP)
-		_update_sky_backdrop_transform()
+		camera.position = Vector3(-7.0, 10.2, 10.5)
+		camera.fov = 70.0
+		camera.look_at(Vector3(0.0, 2.8, -42.0), Vector3.UP)
+		_update_sky_backdrop_transform(true)
 
 	hud.call("show_intro", selected_mode)
 
@@ -634,15 +666,24 @@ func _on_skip_intro_pressed() -> void:
 	if current_page != GamePage.INTRO:
 		return
 	spawner.call("finish_intro_reveal_immediately")
+	if not _intro_chaser_started and is_instance_valid(chaser):
+		_intro_chaser_started = true
+		chaser.call("start_chase", 4.5)
 	if is_instance_valid(camera):
 		camera.position = Vector3(0.0, 4.05, 6.75)
 		camera.fov = 63.0
 		camera.look_at(Vector3(0.0, 1.60, -14.5), Vector3.UP)
+		_update_sky_backdrop_transform(true)
 	_begin_active_gameplay()
 
 func _begin_active_gameplay() -> void:
 	current_page = GamePage.PLAYING
 	is_running = true
+	if not _intro_chaser_started and is_instance_valid(chaser):
+		_intro_chaser_started = true
+		chaser.call("start_chase", 4.5)
+	if is_instance_valid(spawner):
+		spawner.call("set_animations_active", true)
 	player.call("set_running_state", true, run_speed)
 	hud.call("show_playing")
 
@@ -651,6 +692,8 @@ func _on_pause_pressed() -> void:
 		return
 	current_page = GamePage.PAUSED
 	get_tree().paused = true
+	if is_instance_valid(spawner):
+		spawner.call("set_animations_active", false)
 	AudioManager.set_gameplay_intensity(false)
 	hud.call("show_pause")
 
@@ -659,6 +702,8 @@ func _on_resume_pressed() -> void:
 		return
 	current_page = GamePage.PLAYING
 	get_tree().paused = false
+	if is_instance_valid(spawner):
+		spawner.call("set_animations_active", true)
 	AudioManager.set_gameplay_intensity(true)
 	hud.call("hide_pause")
 
@@ -675,7 +720,7 @@ func _on_shield_collected() -> void:
 	if not is_running or is_game_over:
 		return
 	shield_timer = 8.5 + float(upgrade_defense_lvl - 1) * 1.4
-	player.call("set_powerup_visuals", true, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
+	_sync_powerup_visuals(true)
 	AudioManager.play_powerup()
 	hud.call("show_toast", "SHIELD ACTIVE! SMASH OBSTACLES!")
 
@@ -683,7 +728,7 @@ func _on_magnet_collected() -> void:
 	if not is_running or is_game_over:
 		return
 	magnet_timer = 10.0 + float(upgrade_speed_lvl - 1) * 1.4
-	player.call("set_powerup_visuals", shield_timer > 0.0, true, boost_timer > 0.0, mult_timer > 0.0)
+	_sync_powerup_visuals(true)
 	AudioManager.play_powerup()
 	hud.call("show_toast", "COIN MAGNET! ALL LANES PULLED!")
 
@@ -692,7 +737,7 @@ func _on_boost_collected() -> void:
 		return
 	boost_timer = 5.5 + float(upgrade_speed_lvl - 1) * 0.45
 	camera_shake = 0.14
-	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, true, mult_timer > 0.0)
+	_sync_powerup_visuals(true)
 	if is_instance_valid(chaser):
 		chaser.call("surge_back", 6.5)
 	AudioManager.play_powerup()
@@ -702,7 +747,7 @@ func _on_multiplier_collected() -> void:
 	if not is_running or is_game_over:
 		return
 	mult_timer = 10.5 + float(upgrade_health_lvl - 1) * 0.85
-	player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, boost_timer > 0.0, true)
+	_sync_powerup_visuals(true)
 	AudioManager.play_powerup()
 	hud.call("show_toast", "2X SCORE & COINS MULTIPLIER!")
 
@@ -719,7 +764,7 @@ func _on_obstacle_hit() -> void:
 		shield_timer = 0.0
 		camera_shake = 0.25
 		player.call("trigger_shield_burst")
-		player.call("set_powerup_visuals", false, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
+		_sync_powerup_visuals(true)
 		AudioManager.play_shield_break()
 		if is_instance_valid(chaser):
 			chaser.call("surge_back", 6.0)
@@ -736,6 +781,8 @@ func _trigger_revive_prompt() -> void:
 	current_page = GamePage.REVIVE
 	is_running = false
 	camera_shake = 0.34
+	if is_instance_valid(spawner):
+		spawner.call("set_animations_active", false)
 	AudioManager.play_crash()
 	AudioManager.set_gameplay_intensity(false)
 	player.call("trigger_crash")
@@ -750,8 +797,9 @@ func _on_revive_accepted() -> void:
 	is_game_over = false
 	shield_timer = 4.0 + float(upgrade_health_lvl - 1) * 0.5
 	spawner.call("clear_obstacles_near_player")
+	spawner.call("set_animations_active", true)
 	player.call("revive_player", run_speed)
-	player.call("set_powerup_visuals", true, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
+	_sync_powerup_visuals(true)
 	if is_instance_valid(chaser):
 		chaser.call("surge_back", 6.0)
 	AudioManager.play_revive()
@@ -776,12 +824,16 @@ func _process(delta: float) -> void:
 
 	if current_page == GamePage.INTRO:
 		_intro_timer += dt
-		if is_instance_valid(chaser):
+		if _intro_timer >= 2.15 and not _intro_chaser_started:
+			_intro_chaser_started = true
+			if is_instance_valid(chaser):
+				chaser.call("start_chase", 4.5)
+		if _intro_chaser_started and is_instance_valid(chaser):
 			chaser.call("update_chaser", dt, player.position, run_speed)
 		var next_phase: int = 0
-		if _intro_timer >= 2.45:
+		if _intro_timer >= 2.15:
 			next_phase = 2
-		elif _intro_timer >= 1.25:
+		elif _intro_timer >= 1.10:
 			next_phase = 1
 		if next_phase != _intro_phase:
 			_intro_phase = next_phase
@@ -789,7 +841,7 @@ func _process(delta: float) -> void:
 				0:
 					hud.call("update_intro_caption", "JUNGLE & TEMPLE TOUR", "Golden Sunrise • Sacred Mandirs & Ancient Forest")
 				1:
-					hud.call("update_intro_caption", "DEMON TEMPLE GATE", "Sakura Groves • Golden Bamboo & Adventure Path")
+					hud.call("update_intro_caption", "DEMON TEMPLE GATE", "Sakura Groves • Giant Obstacles & Adventure Path")
 				_:
 					hud.call("update_intro_caption", "GET READY • RUN!", "Grab Shield, Magnet, Turbo & 2X Powerups!")
 		if _intro_timer >= INTRO_DURATION:
@@ -807,7 +859,7 @@ func _process(delta: float) -> void:
 			mult_timer = maxf(0.0, mult_timer - dt)
 
 		var eff_speed: float = run_speed + (9.5 if boost_timer > 0.0 else 0.0)
-		player.call("set_powerup_visuals", shield_timer > 0.0, magnet_timer > 0.0, boost_timer > 0.0, mult_timer > 0.0)
+		_sync_powerup_visuals()
 		player.call("set_running_state", true, eff_speed)
 		distance_traveled += eff_speed * dt
 		spawner.call("advance_track", dt, eff_speed, player.position, bool(player.get("is_sliding")), shield_timer > 0.0, magnet_timer > 0.0, boost_timer > 0.0)
@@ -843,25 +895,25 @@ func _process(delta: float) -> void:
 			target_look = Vector3(0.0, 1.02, 0.0)
 			target_fov = 50.0
 		GamePage.INTRO:
-			# 3-Phase Sweeping Aerial Jungle & Temple Tour!
-			if _intro_timer < 1.25:
-				var u0: float = clampf(_intro_timer / 1.25, 0.0, 1.0)
+			# 3-Phase Forward Scenic Jungle & Temple Tour — ALWAYS looking forward down -Z toward Mandirs, Demon Gate & Sunrise!
+			if _intro_timer < 1.10:
+				var u0: float = clampf(_intro_timer / 1.10, 0.0, 1.0)
 				var s0: float = u0 * u0 * (3.0 - 2.0 * u0)
-				target_pos = Vector3(-8.5, 11.2, -56.0).lerp(Vector3(6.8, 7.6, -34.0), s0)
-				target_look = Vector3(0.0, 2.8, -22.0).lerp(Vector3(0.0, 2.5, -16.0), s0)
-				target_fov = lerpf(72.0, 68.0, s0)
-			elif _intro_timer < 2.45:
-				var u1: float = clampf((_intro_timer - 1.25) / 1.20, 0.0, 1.0)
+				target_pos = Vector3(-7.0, 10.2, 10.5).lerp(Vector3(7.0, 7.8, -14.0), s0)
+				target_look = Vector3(0.0, 2.8, -42.0).lerp(Vector3(0.0, 2.5, -56.0), s0)
+				target_fov = lerpf(70.0, 66.0, s0)
+			elif _intro_timer < 2.15:
+				var u1: float = clampf((_intro_timer - 1.10) / 1.05, 0.0, 1.0)
 				var s1: float = u1 * u1 * (3.0 - 2.0 * u1)
-				target_pos = Vector3(6.8, 7.6, -34.0).lerp(Vector3(-2.6, 3.2, -6.5), s1)
-				target_look = Vector3(0.0, 2.5, -16.0).lerp(Vector3(0.0, 1.4, -1.0), s1)
-				target_fov = lerpf(68.0, 65.0, s1)
+				target_pos = Vector3(7.0, 7.8, -14.0).lerp(Vector3(-3.4, 3.5, 1.5), s1)
+				target_look = Vector3(0.0, 2.5, -56.0).lerp(Vector3(0.0, 1.6, -24.0), s1)
+				target_fov = lerpf(66.0, 64.0, s1)
 			else:
-				var u2: float = clampf((_intro_timer - 2.45) / 1.15, 0.0, 1.0)
+				var u2: float = clampf((_intro_timer - 2.15) / 0.85, 0.0, 1.0)
 				var s2: float = u2 * u2 * (3.0 - 2.0 * u2)
-				target_pos = Vector3(-2.6, 3.2, -6.5).lerp(Vector3(0.0, 4.05, 6.75), s2)
-				target_look = Vector3(0.0, 1.4, -1.0).lerp(Vector3(0.0, 1.60, -14.5), s2)
-				target_fov = lerpf(65.0, 63.0, s2)
+				target_pos = Vector3(-3.4, 3.5, 1.5).lerp(Vector3(0.0, 4.05, 6.75), s2)
+				target_look = Vector3(0.0, 1.6, -24.0).lerp(Vector3(0.0, 1.60, -14.5), s2)
+				target_fov = lerpf(64.0, 63.0, s2)
 		_:
 			var speed_ratio: float = clampf((run_speed - start_speed) / maxf(max_speed - start_speed, 1.0), 0.0, 1.0)
 			var boost_fov: float = 9.0 if boost_timer > 0.0 else 0.0
@@ -873,11 +925,16 @@ func _process(delta: float) -> void:
 			) + shake_offset
 			target_look = Vector3(player.position.x * 0.44, 1.60 + player.position.y * 0.24, -14.5)
 
-	var fov_t: float = 1.0 - exp(-6.5 * dt)
-	var pos_t: float = 1.0 - exp(-9.5 * dt)
-	camera.fov = lerpf(camera.fov, target_fov, fov_t)
-	camera.position = camera.position.lerp(target_pos, pos_t)
-	camera.look_at(target_look, Vector3.UP)
+	if current_page == GamePage.INTRO:
+		camera.fov = target_fov
+		camera.position = target_pos
+		camera.look_at(target_look, Vector3.UP)
+	else:
+		var fov_t: float = 1.0 - exp(-6.5 * dt)
+		var pos_t: float = 1.0 - exp(-9.5 * dt)
+		camera.fov = lerpf(camera.fov, target_fov, fov_t)
+		camera.position = camera.position.lerp(target_pos, pos_t)
+		camera.look_at(target_look, Vector3.UP)
 	_update_sky_backdrop_transform()
 
 func _trigger_game_over() -> void:
@@ -888,7 +945,9 @@ func _trigger_game_over() -> void:
 	magnet_timer = 0.0
 	boost_timer = 0.0
 	mult_timer = 0.0
-	player.call("set_powerup_visuals", false, false, false, false)
+	_sync_powerup_visuals(true)
+	if is_instance_valid(spawner):
+		spawner.call("set_animations_active", false)
 	if not bool(player.get("is_crashed")):
 		camera_shake = 0.40
 		AudioManager.play_crash()
@@ -983,7 +1042,7 @@ func _notification(what: int) -> void:
 				get_tree().paused = false
 			AudioManager.set_app_suspended(false)
 			AudioManager.set_gameplay_intensity(current_page == GamePage.PLAYING or current_page == GamePage.INTRO)
-			_update_sky_backdrop_transform()
+			_update_sky_backdrop_transform(true)
 		NOTIFICATION_WM_CLOSE_REQUEST:
 			_clean_exit_app()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
