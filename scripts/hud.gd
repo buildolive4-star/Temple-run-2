@@ -641,7 +641,7 @@ func _build_mode_select_page(parent: Control) -> void:
 	box.add_child(_make_label("Choose World & Difficulty (Easy / Medium / Hard)", 15, Color(0.84, 0.92, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
 
 	var modes: Array[Dictionary] = [
-		{"id": 0, "title": "★  TEMPLE RUN", "desc": "Golden Sunrise • Sacred Mandirs • Broken & Narrow Bridges", "bg": Color(0.30, 0.20, 0.05, 0.95), "border": Color(1.0, 0.82, 0.22)},
+		{"id": 0, "title": "★  TEMPLE RUN", "desc": "Golden Sunrise • Sacred Mandirs • Narrow Bridges & Gates", "bg": Color(0.30, 0.20, 0.05, 0.95), "border": Color(1.0, 0.82, 0.22)},
 		{"id": 1, "title": "♦  JUNGLE RUN", "desc": "Lush Emerald Forest • Ancient Trees & Wild Bamboo", "bg": Color(0.06, 0.28, 0.14, 0.95), "border": Color(0.28, 0.96, 0.46)},
 		{"id": 2, "title": "⚡  SKY RUN", "desc": "Radiant Celestial Horizon • Bright Azure Temple Path", "bg": Color(0.06, 0.22, 0.40, 0.95), "border": Color(0.34, 0.86, 1.0)}
 	]
