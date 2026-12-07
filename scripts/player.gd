@@ -90,7 +90,10 @@ var _bones: Dictionary = {}
 var _rest_rot: Dictionary = {}
 var _rest_pos: Dictionary = {}
 var _global_rest_inv: Dictionary = {}
-# Auto-calibrated arm rest drop (seamlessly converts 0-deg T-Pose rigs into natural A-Pose) & true elbow hinge axes
+# Auto-calibrated character anatomical frame & arm rest drop (seamlessly converts 0-deg T-Pose rigs into natural A-Pose)
+var _char_x: Vector3 = Vector3(1.0, 0.0, 0.0)
+var _char_y: Vector3 = Vector3(0.0, 1.0, 0.0)
+var _char_z: Vector3 = Vector3(0.0, 0.0, 1.0)
 var _l_shoulder_drop_z: float = 0.0
 var _r_shoulder_drop_z: float = 0.0
 var _l_upperarm_drop_z: float = 0.0
@@ -303,6 +306,9 @@ func _load_character_entry(entry: Dictionary) -> void:
 	_rest_rot.clear()
 	_rest_pos.clear()
 	_global_rest_inv.clear()
+	_char_x = Vector3(1.0, 0.0, 0.0)
+	_char_y = Vector3(0.0, 1.0, 0.0)
+	_char_z = Vector3(0.0, 0.0, 1.0)
 	_l_shoulder_drop_z = 0.0
 	_r_shoulder_drop_z = 0.0
 	_l_upperarm_drop_z = 0.0
@@ -458,9 +464,10 @@ func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 				break
 		if found_idx == -1:
 			for i: int in range(count):
-				var bname: String = skel.get_bone_name(i).to_lower()
+				var bname: String = skel.get_bone_name(i).to_lower().replace(":", "_")
 				for alias: String in aliases:
-					if bname == alias.to_lower() or bname.ends_with(alias.to_lower()):
+					var alow: String = alias.to_lower().replace(":", "_")
+					if bname == alow or bname.ends_with(alow):
 						found_idx = i
 						break
 				if found_idx != -1:
@@ -478,25 +485,47 @@ func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 	_calibrate_arm_rest_geometry(skel)
 
 func _calibrate_arm_rest_geometry(skel: Skeleton3D) -> void:
-	# Measure actual rest-pose upper-arm & forearm directions in Skeleton3D character space (+X=Left, +Y=Up, +Z=Forward).
-	# Automatically lowers 0-deg T-Pose rigs (like Mixamo Fantasy Hero) into natural -60 deg A-Pose
-	# AND computes exact anatomical forward-bending (+Z) elbow hinge axes for BOTH T-Pose and A-Pose rigs!
+	# 1. Auto-detect character's true anatomical frame (+X=Left, +Y=Up, +Z=Forward) directly from skeleton rest pose
+	#    so even if Blender/glTF exports a rotated Armature, every limb & elbow rotation stays 100% accurate!
+	_char_x = Vector3(1.0, 0.0, 0.0)
+	_char_y = Vector3(0.0, 1.0, 0.0)
+	_char_z = Vector3(0.0, 0.0, 1.0)
+	if _bones.has("hip") and _bones.has("head") and _bones.has("l_upperarm") and _bones.has("r_upperarm"):
+		var hip_p: Vector3 = skel.get_bone_global_rest(int(_bones["hip"])).origin
+		var head_p: Vector3 = skel.get_bone_global_rest(int(_bones["head"])).origin
+		var lu_p: Vector3 = skel.get_bone_global_rest(int(_bones["l_upperarm"])).origin
+		var ru_p: Vector3 = skel.get_bone_global_rest(int(_bones["r_upperarm"])).origin
+		var up_v: Vector3 = head_p - hip_p
+		var left_v: Vector3 = lu_p - ru_p
+		if up_v.length_squared() > 0.000001 and left_v.length_squared() > 0.000001:
+			var cy: Vector3 = up_v.normalized()
+			var cz_raw: Vector3 = left_v.normalized().cross(cy)
+			if cz_raw.length_squared() > 0.01:
+				var cz: Vector3 = cz_raw.normalized()
+				var cx: Vector3 = cy.cross(cz).normalized()
+				_char_x = cx
+				_char_y = cy
+				_char_z = cz
+
+	# 2. Automatically lower 0-deg T-Pose rigs (like Mixamo Fantasy Hero) into natural -64 deg A-Pose
+	#    AND compute exact anatomical forward-bending (+char_z) elbow hinge axes for BOTH T-Pose and A-Pose rigs!
 	_l_shoulder_drop_z = 0.0
 	_r_shoulder_drop_z = 0.0
 	_l_upperarm_drop_z = 0.0
 	_r_upperarm_drop_z = 0.0
-	_l_elbow_axis = Vector3(-1.0, 0.0, 0.0)
-	_r_elbow_axis = Vector3(-1.0, 0.0, 0.0)
+	_l_elbow_axis = -_char_x
+	_r_elbow_axis = -_char_x
 
-	var target_arm_angle: float = -1.05 # ~60 deg below horizontal (natural A-Pose matching Soldier)
+	var target_arm_angle: float = -1.12 # ~64 deg below horizontal (sleek natural A-Pose)
 
 	if _bones.has("l_upperarm") and _bones.has("l_forearm"):
 		var lu_pos: Vector3 = skel.get_bone_global_rest(int(_bones["l_upperarm"])).origin
 		var lf_pos: Vector3 = skel.get_bone_global_rest(int(_bones["l_forearm"])).origin
-		var l_u_dir: Vector3 = (lf_pos - lu_pos).normalized()
-		if l_u_dir.length_squared() > 0.01:
-			var l_ang: float = atan2(l_u_dir.y, maxf(0.01, l_u_dir.x))
-			var l_drop: float = clampf(target_arm_angle - l_ang, -1.35, 0.35)
+		var l_u_vec: Vector3 = lf_pos - lu_pos
+		if l_u_vec.length_squared() > 0.0000001:
+			var l_u_dir: Vector3 = l_u_vec.normalized()
+			var l_ang: float = atan2(l_u_dir.dot(_char_y), maxf(0.01, l_u_dir.dot(_char_x)))
+			var l_drop: float = clampf(target_arm_angle - l_ang, -1.38, 0.35)
 			if _bones.has("l_shoulder") and absf(l_drop) > 0.20:
 				_l_shoulder_drop_z = l_drop * 0.16
 				_l_upperarm_drop_z = l_drop * 0.84
@@ -507,17 +536,18 @@ func _calibrate_arm_rest_geometry(skel: Skeleton3D) -> void:
 				var lh_pos: Vector3 = skel.get_bone_global_rest(int(_bones["l_hand"])).origin
 				if (lh_pos - lf_pos).length_squared() > 0.0000001:
 					l_f_dir = (lh_pos - lf_pos).normalized()
-			var lf_xy := Vector3(l_f_dir.x, l_f_dir.y, 0.0)
+			var lf_xy: Vector3 = _char_x * l_f_dir.dot(_char_x) + _char_y * l_f_dir.dot(_char_y)
 			if lf_xy.length() > 0.001:
-				_l_elbow_axis = lf_xy.normalized().cross(Vector3(0.0, 0.0, 1.0)).normalized()
+				_l_elbow_axis = lf_xy.normalized().cross(_char_z).normalized()
 
 	if _bones.has("r_upperarm") and _bones.has("r_forearm"):
 		var ru_pos: Vector3 = skel.get_bone_global_rest(int(_bones["r_upperarm"])).origin
 		var rf_pos: Vector3 = skel.get_bone_global_rest(int(_bones["r_forearm"])).origin
-		var r_u_dir: Vector3 = (rf_pos - ru_pos).normalized()
-		if r_u_dir.length_squared() > 0.01:
-			var r_ang: float = atan2(r_u_dir.y, maxf(0.01, -r_u_dir.x))
-			var r_drop: float = clampf(-(target_arm_angle - r_ang), -0.35, 1.35)
+		var r_u_vec: Vector3 = rf_pos - ru_pos
+		if r_u_vec.length_squared() > 0.0000001:
+			var r_u_dir: Vector3 = r_u_vec.normalized()
+			var r_ang: float = atan2(r_u_dir.dot(_char_y), maxf(0.01, -r_u_dir.dot(_char_x)))
+			var r_drop: float = clampf(-(target_arm_angle - r_ang), -0.35, 1.38)
 			if _bones.has("r_shoulder") and absf(r_drop) > 0.20:
 				_r_shoulder_drop_z = r_drop * 0.16
 				_r_upperarm_drop_z = r_drop * 0.84
@@ -528,9 +558,9 @@ func _calibrate_arm_rest_geometry(skel: Skeleton3D) -> void:
 				var rh_pos: Vector3 = skel.get_bone_global_rest(int(_bones["r_hand"])).origin
 				if (rh_pos - rf_pos).length_squared() > 0.0000001:
 					r_f_dir = (rh_pos - rf_pos).normalized()
-			var rf_xy := Vector3(r_f_dir.x, r_f_dir.y, 0.0)
+			var rf_xy: Vector3 = _char_x * r_f_dir.dot(_char_x) + _char_y * r_f_dir.dot(_char_y)
 			if rf_xy.length() > 0.001:
-				_r_elbow_axis = rf_xy.normalized().cross(Vector3(0.0, 0.0, 1.0)).normalized()
+				_r_elbow_axis = rf_xy.normalized().cross(_char_z).normalized()
 
 func _is_left_bone(low: String) -> bool:
 	return low.contains("left") or low.begins_with("l_") or low.ends_with("_l") or low.ends_with(".l") or low.contains("_l_")
@@ -610,13 +640,13 @@ func _rotate_bone_char_space(key: String, pitch_x: float, yaw_y: float = 0.0, ro
 
 	var q_delta := Quaternion.IDENTITY
 	if absf(pitch_x) > 0.0001:
-		var ax_x: Vector3 = (inv_basis * Vector3(1.0, 0.0, 0.0)).normalized()
+		var ax_x: Vector3 = (inv_basis * _char_x).normalized()
 		q_delta = q_delta * Quaternion(ax_x, pitch_x)
 	if absf(yaw_y) > 0.0001:
-		var ax_y: Vector3 = (inv_basis * Vector3(0.0, 1.0, 0.0)).normalized()
+		var ax_y: Vector3 = (inv_basis * _char_y).normalized()
 		q_delta = q_delta * Quaternion(ax_y, yaw_y)
 	if absf(roll_z) > 0.0001:
-		var ax_z: Vector3 = (inv_basis * Vector3(0.0, 0.0, 1.0)).normalized()
+		var ax_z: Vector3 = (inv_basis * _char_z).normalized()
 		q_delta = q_delta * Quaternion(ax_z, roll_z)
 
 	var target_q: Quaternion = (rest_q * q_delta).normalized()
@@ -1262,10 +1292,10 @@ func _animate_sprint(dt: float, blend: float) -> void:
 	_rotate_bone_char_space("r_calf", r_calf_x, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_foot", r_foot_x, 0.0, 0.0, blend)
 
-	var l_arm_x: float = s * 0.88 - 0.08
-	var r_arm_x: float = -s * 0.88 - 0.08
-	var l_elbow_bend: float = 1.28 + maxf(0.0, -s) * 0.36
-	var r_elbow_bend: float = 1.28 + maxf(0.0, s) * 0.36
+	var l_arm_x: float = s * 0.96 - 0.10
+	var r_arm_x: float = -s * 0.96 - 0.10
+	var l_elbow_bend: float = 1.38 + maxf(0.0, -s) * 0.38
+	var r_elbow_bend: float = 1.38 + maxf(0.0, s) * 0.38
 
 	_rotate_bone_char_space("l_shoulder", 0.0, s * 0.06, _l_shoulder_drop_z, blend)
 	_rotate_bone_char_space("r_shoulder", 0.0, s * 0.06, _r_shoulder_drop_z, blend)
