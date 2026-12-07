@@ -190,8 +190,13 @@ def inspect_glb(path: Path):
 
 
 def get_optimization_plan(name_lower: str, info: dict):
-    # 1. Playable Heroes (Soldier, Explorer & Fantasy Character): crisp 6,200 tris + 1024px HD textures!
-    if any(k in name_lower for k in ("soldier", "explorer", "fantasy character", "fantasy_character", "male modell")):
+    # 1. Playable Heroes: preserve Fantasy Character untouched (already ultra-light 1.64MB with clean baked A-Pose rig!)
+    if any(k in name_lower for k in ("fantasy character", "fantasy_character")):
+        if info["size_mb"] <= 2.5:
+            return None
+        return {"target_tris": 8000, "max_tex": 1024, "keep_rig": True, "alpha_clip": False, "join": False, "jpeg": True}
+
+    if any(k in name_lower for k in ("soldier", "explorer", "male modell")):
         if info["tris"] > 7200 or info["size_mb"] > 1.8:
             return {"target_tris": 6200, "max_tex": 1024, "keep_rig": True, "alpha_clip": False, "join": False, "jpeg": True}
         return None

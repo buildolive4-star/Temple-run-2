@@ -152,21 +152,21 @@ func _apply_difficulty_tuning() -> void:
 	var speed_bonus: float = float(upgrade_speed_lvl - 1) * 0.55
 	match difficulty_mode:
 		0:
-			# EASY: Relaxed pace, longer glowing powers, gentler bridge frequency
+			# EASY: Relaxed pace, longer glowing powers, gentle obstacle spacing
 			start_speed = 20.5 + speed_bonus * 0.55
 			max_speed = 32.5 + speed_bonus
 			speed_accel = 0.40
 			_diff_pwr_mult = 1.25
 			_diff_score_mult = 1.0
 		1:
-			# MEDIUM: Crisp temple adventure pace, balanced bridges & rewards
+			# MEDIUM: Crisp temple adventure pace, balanced obstacles & rewards
 			start_speed = 25.5 + speed_bonus * 0.60
 			max_speed = 43.0 + speed_bonus
 			speed_accel = 0.62
 			_diff_pwr_mult = 1.0
 			_diff_score_mult = 1.25
 		_:
-			# HARD: High-speed adrenaline, frequent broken/single bridges, +60% score bonus!
+			# HARD: High-speed adrenaline, dual-lane obstacle combos, +60% score bonus!
 			start_speed = 29.5 + speed_bonus * 0.65
 			max_speed = 49.0 + speed_bonus
 			speed_accel = 0.80
@@ -798,11 +798,6 @@ func _on_revive_collected() -> void:
 
 func _on_hazard_warning(code: String, text: String, col: Color) -> void:
 	if not is_running or is_game_over:
-		return
-	# Broken Bridges & Single-Lane Narrow Bridges ALWAYS show a clear advance indication!
-	if code == "gap" or code == "narrow":
-		tut_seen[code] = true
-		hud.call("show_hazard_banner", text, col, 2.3)
 		return
 	# New-user obstacle gesture guidance (Left/Right/Jump/Slide) shown ONCE per obstacle type!
 	if not bool(tut_seen.get(code, false)):

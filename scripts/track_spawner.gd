@@ -15,7 +15,6 @@ const SEGMENT_COUNT: int = 5
 const LANE_WIDTH: float = 2.7
 
 const SEG_MODE_NORMAL: int = 0
-const SEG_MODE_NARROW: int = 1
 
 const GATE_COUNT: int = 2
 const GATE_SPACING: float = 96.0
@@ -85,7 +84,6 @@ var is_world_loaded: bool = false
 var _animations_active: bool = false
 var _anim_frame: int = 0
 var _revive_spawn_queued: bool = false
-var _last_seg_special: bool = false
 
 var _load_step: int = 0
 var _load_timer: float = 0.0
@@ -111,14 +109,11 @@ var mat_magnet_glow: StandardMaterial3D
 var mat_boost_glow: StandardMaterial3D
 var mat_mult_glow: StandardMaterial3D
 var mat_revive_glow: StandardMaterial3D
-var mat_narrow_rail: StandardMaterial3D
 var mat_goblin_skin: StandardMaterial3D
 var mat_goblin_ring: StandardMaterial3D
 
 # Shared reusable meshes & batched segment ArrayMeshes
 var mesh_road: BoxMesh
-var mesh_road_narrow: BoxMesh
-var mesh_narrow_rail: BoxMesh
 var mesh_sticker_quad: QuadMesh
 var mesh_curb_base: BoxMesh
 var mesh_curb_cap: BoxMesh
@@ -438,10 +433,6 @@ func _create_materials() -> void:
 	mat_revive_glow.albedo_color = Color(0.26, 0.64, 1.0) # Sapphire Blue
 	mat_revive_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
-	mat_narrow_rail = StandardMaterial3D.new()
-	mat_narrow_rail.albedo_color = Color(1.0, 0.82, 0.16)
-	mat_narrow_rail.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-
 	mat_goblin_skin = StandardMaterial3D.new()
 	mat_goblin_skin.albedo_color = Color(0.28, 0.64, 0.22)
 	mat_goblin_skin.roughness = 0.65
@@ -465,12 +456,6 @@ func _create_materials() -> void:
 func _create_shared_meshes() -> void:
 	mesh_road = BoxMesh.new()
 	mesh_road.size = Vector3(9.6, 0.8, SEGMENT_LENGTH)
-
-	mesh_road_narrow = BoxMesh.new()
-	mesh_road_narrow.size = Vector3(2.85, 0.8, SEGMENT_LENGTH)
-
-	mesh_narrow_rail = BoxMesh.new()
-	mesh_narrow_rail.size = Vector3(0.16, 0.24, SEGMENT_LENGTH)
 
 	mesh_sticker_quad = QuadMesh.new()
 	mesh_sticker_quad.size = Vector2(1.75, 1.75)
@@ -645,19 +630,11 @@ func _build_track_pool() -> void:
 func _create_temple_segment(seg_index: int) -> Node3D:
 	var root := Node3D.new()
 
-	# 1. Standard 3-Lane Stone Road + Gold Lane Lines
+	# 1. Standard Full 3-Lane Stone Road + Gold Lane Lines (100% Solid Continuous Bridge)
 	var road_full: MeshInstance3D = _make_mesh(mesh_road, mat_stone_floor, Vector3(0.0, -0.4, 0.0))
 	root.add_child(road_full)
 	var gold_inlays: MeshInstance3D = _make_mesh(_seg_gold_inlays, mat_gold_inlay, Vector3.ZERO)
 	root.add_child(gold_inlays)
-
-	# 2. Single-Lane Narrow Bridge Variant (Zero-GC 1-lane stone walkway + glowing gold rails!)
-	var narrow_group := Node3D.new()
-	narrow_group.visible = false
-	narrow_group.add_child(_make_mesh(mesh_road_narrow, mat_stone_floor, Vector3(0.0, -0.4, 0.0)))
-	narrow_group.add_child(_make_mesh(mesh_narrow_rail, mat_narrow_rail, Vector3(-1.38, 0.12, 0.0)))
-	narrow_group.add_child(_make_mesh(mesh_narrow_rail, mat_narrow_rail, Vector3(1.38, 0.12, 0.0)))
-	root.add_child(narrow_group)
 
 	root.add_child(_make_mesh(_seg_moss_both, mat_moss_stone, Vector3.ZERO))
 	root.add_child(_make_mesh(_seg_banks_both, mat_jungle_bank, Vector3.ZERO))
@@ -676,26 +653,19 @@ func _create_temple_segment(seg_index: int) -> Node3D:
 		"root": root,
 		"road_full": road_full,
 		"gold_inlays": gold_inlays,
-		"narrow_group": narrow_group,
 		"mode": SEG_MODE_NORMAL,
-		"safe_lane": 0,
 		"warned": false
 	})
 	return root
 
-func _configure_segment_layout(seg_idx: int, mode: int, safe_lane: int = 0) -> void:
+func _configure_segment_layout(seg_idx: int, mode: int, _safe_lane: int = 0) -> void:
 	if seg_idx < 0 or seg_idx >= _seg_data.size():
 		return
 	var sd: Dictionary = _seg_data[seg_idx]
-	sd["mode"] = mode
-	sd["safe_lane"] = clampi(safe_lane, -1, 1)
+	sd["mode"] = SEG_MODE_NORMAL
 	sd["warned"] = false
-	(sd["road_full"] as Node3D).visible = (mode == SEG_MODE_NORMAL)
-	(sd["gold_inlays"] as Node3D).visible = (mode == SEG_MODE_NORMAL)
-	var ng: Node3D = sd["narrow_group"]
-	ng.visible = (mode == SEG_MODE_NARROW)
-	if mode == SEG_MODE_NARROW:
-		ng.position.x = float(sd["safe_lane"]) * LANE_WIDTH
+	(sd["road_full"] as Node3D).visible = true
+	(sd["gold_inlays"] as Node3D).visible = true
 
 func _build_initial_obstacle_pools() -> void:
 	for i: int in range(HURDLE_POOL_SIZE):
@@ -1811,7 +1781,6 @@ func reset_track() -> void:
 	_spawned_index = 0
 	_powerup_cycle = 0
 	_revive_spawn_queued = false
-	_last_seg_special = false
 	for i: int in range(segments.size()):
 		var z_pos: float = -float(i) * SEGMENT_LENGTH
 		segments[i].position = Vector3(0.0, 0.0, z_pos)
@@ -1877,40 +1846,14 @@ func _activate_coin(lane: int, y_pos: float, z_pos: float) -> void:
 func _populate_segment(seg_idx: int, z_center: float) -> void:
 	_spawned_index += 1
 
-	# Difficulty-driven track variety (Easy / Medium / Hard)
-	var narrow_start: int = 12 if difficulty_mode == 0 else (6 if difficulty_mode == 1 else 4)
-	var narrow_chance: float = 0.08 if difficulty_mode == 0 else (0.15 if difficulty_mode == 1 else 0.22)
+	# Difficulty-driven track pacing (Easy / Medium / Hard) — always solid 3-lane road!
 	var dual_start: int = 26 if difficulty_mode == 0 else (16 if difficulty_mode == 1 else 8)
 	var dual_chance: float = 0.10 if difficulty_mode == 0 else (0.20 if difficulty_mode == 1 else 0.34)
 	var pwr_every: int = 3 if difficulty_mode == 0 else 4
 
-	var seg_mode: int = SEG_MODE_NORMAL
-	var safe_lane: int = _rng.randi_range(-1, 1)
-	if not _last_seg_special:
-		if _spawned_index >= narrow_start and _rng.randf() < narrow_chance:
-			seg_mode = SEG_MODE_NARROW
+	_configure_segment_layout(seg_idx, SEG_MODE_NORMAL, 0)
 
-	_configure_segment_layout(seg_idx, seg_mode, safe_lane)
-	_last_seg_special = (seg_mode != SEG_MODE_NORMAL)
-
-	# --- SPECIAL SEGMENT: SINGLE-LANE NARROW BRIDGE (1 Safe Bridge Lane Only!) ---
-	if seg_mode == SEG_MODE_NARROW:
-		if _revive_spawn_queued:
-			if _try_activate_pool(_revive_pool, safe_lane, z_center + 7.5):
-				_revive_spawn_queued = false
-		elif _spawned_index % pwr_every == 2:
-			_spawn_next_powerup(safe_lane, z_center + 7.5)
-		# On Hard mode, occasionally add a single jumpable hurdle on the narrow bridge!
-		var narrow_hurdle: bool = (difficulty_mode == 2 and _rng.randf() < 0.38)
-		if narrow_hurdle:
-			_try_activate_pool(_hurdle_pool, safe_lane, z_center - 1.5)
-		for step: int in range(4):
-			var cz: float = z_center + 4.0 - float(step) * 3.2
-			var cy: float = 2.30 if (narrow_hurdle and (step == 1 or step == 2)) else 1.05
-			_activate_coin(safe_lane, cy, cz)
-		return
-
-	# --- STANDARD 3-LANE TEMPLE BRIDGE ---
+	# --- STANDARD 3-LANE TEMPLE ROAD ---
 	var blocked_lane: int = _rng.randi_range(-1, 1)
 	var is_jumpable: bool = false
 
@@ -1996,7 +1939,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 	var hit_detected: bool = false
 	var smash_through: bool = shield_active or boost_active
 
-	# 1. Scroll, recycle, warn & check hazards on track segments (Single-Lane Narrow Bridges!)
+	# 1. Scroll & recycle solid 3-lane track segments
 	var min_z: float = 0.0
 	for seg: Node3D in segments:
 		seg.position.z += dz
@@ -2010,22 +1953,6 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			seg.position.z = new_z
 			min_z = new_z
 			_populate_segment(si, new_z)
-		elif si < _seg_data.size():
-			var sd: Dictionary = _seg_data[si]
-			var smode: int = int(sd["mode"])
-			var sz: float = seg.position.z
-			if smode == SEG_MODE_NARROW:
-				var slane: int = int(sd["safe_lane"])
-				if not bool(sd["warned"]) and sz > -38.0 and sz < -12.0:
-					sd["warned"] = true
-					var lname: String = "LEFT" if slane < 0 else ("RIGHT" if slane > 0 else "CENTER")
-					hazard_warning.emit("narrow", "⚠ SINGLE BRIDGE — STAY " + lname + " LANE!", Color(1.0, 0.84, 0.16))
-				var safe_x: float = float(slane) * LANE_WIDTH
-				if absf(sz) < 9.6 and absf(px - safe_x) > 1.55 and py < 0.55:
-					if not boost_active and not hit_detected:
-						hit_detected = true
-						if shield_active:
-							_configure_segment_layout(si, SEG_MODE_NORMAL, 0)
 
 	# 2. Scroll & recycle Demon Temple Gates
 	if not gates.is_empty():

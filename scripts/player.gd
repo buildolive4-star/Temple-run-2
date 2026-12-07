@@ -340,6 +340,8 @@ func _load_character_entry(entry: Dictionary) -> void:
 					anim_player = _find_animation_player(root3d)
 					if anim_player != null and not anim_player.get_animation_list().is_empty():
 						_using_baked_anim = _play_best_run_animation()
+					if anim_player != null and not _using_baked_anim:
+						anim_player.stop()
 					if skeleton != null and not _using_baked_anim:
 						_apply_idle_bones(0.0, 0.0, 1.0)
 					loaded_model_path = path
@@ -1224,10 +1226,10 @@ func _apply_idle_bones(breathe: float, head_yaw: float, blend: float) -> void:
 	_rotate_bone_char_space("r_foot", -0.04, 0.0, 0.0, blend)
 	_rotate_bone_char_space("l_shoulder", 0.0, 0.0, _l_shoulder_drop_z, blend)
 	_rotate_bone_char_space("r_shoulder", 0.0, 0.0, _r_shoulder_drop_z, blend)
-	_rotate_bone_char_space("l_upperarm", 0.08 + breathe * 0.03, 0.0, _l_upperarm_drop_z - 0.20, blend)
-	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, 0.42 + breathe * 0.04, blend)
-	_rotate_bone_char_space("r_upperarm", 0.08 + breathe * 0.03, 0.0, _r_upperarm_drop_z + 0.20, blend)
-	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, 0.42 + breathe * 0.04, blend)
+	_rotate_bone_char_space("l_upperarm", 0.06 + breathe * 0.04, 0.0, _l_upperarm_drop_z - 0.12, blend)
+	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, 0.45 + breathe * 0.05, blend)
+	_rotate_bone_char_space("r_upperarm", 0.06 + breathe * 0.04, 0.0, _r_upperarm_drop_z + 0.12, blend)
+	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, 0.45 + breathe * 0.05, blend)
 
 func _animate_idle(dt: float) -> void:
 	run_cycle += dt * 2.3
@@ -1299,9 +1301,9 @@ func _animate_sprint(dt: float, blend: float) -> void:
 
 	_rotate_bone_char_space("l_shoulder", 0.0, s * 0.06, _l_shoulder_drop_z, blend)
 	_rotate_bone_char_space("r_shoulder", 0.0, s * 0.06, _r_shoulder_drop_z, blend)
-	_rotate_bone_char_space("l_upperarm", l_arm_x, -0.08, _l_upperarm_drop_z - 0.22, blend)
+	_rotate_bone_char_space("l_upperarm", l_arm_x, -0.06, _l_upperarm_drop_z - 0.14, blend)
 	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, l_elbow_bend, blend)
-	_rotate_bone_char_space("r_upperarm", r_arm_x, 0.08, _r_upperarm_drop_z + 0.22, blend)
+	_rotate_bone_char_space("r_upperarm", r_arm_x, 0.06, _r_upperarm_drop_z + 0.14, blend)
 	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, r_elbow_bend, blend)
 
 func _animate_jump(_dt: float, blend: float) -> void:
