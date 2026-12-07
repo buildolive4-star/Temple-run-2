@@ -90,6 +90,13 @@ var _bones: Dictionary = {}
 var _rest_rot: Dictionary = {}
 var _rest_pos: Dictionary = {}
 var _global_rest_inv: Dictionary = {}
+# Auto-calibrated arm rest drop (seamlessly converts 0-deg T-Pose rigs into natural A-Pose) & true elbow hinge axes
+var _l_shoulder_drop_z: float = 0.0
+var _r_shoulder_drop_z: float = 0.0
+var _l_upperarm_drop_z: float = 0.0
+var _r_upperarm_drop_z: float = 0.0
+var _l_elbow_axis: Vector3 = Vector3(-1.0, 0.0, 0.0)
+var _r_elbow_axis: Vector3 = Vector3(-1.0, 0.0, 0.0)
 
 # Footstep & landing dust puffs (lightweight shared sphere mesh)
 var _dust_nodes: Array[Dictionary] = []
@@ -296,6 +303,12 @@ func _load_character_entry(entry: Dictionary) -> void:
 	_rest_rot.clear()
 	_rest_pos.clear()
 	_global_rest_inv.clear()
+	_l_shoulder_drop_z = 0.0
+	_r_shoulder_drop_z = 0.0
+	_l_upperarm_drop_z = 0.0
+	_r_upperarm_drop_z = 0.0
+	_l_elbow_axis = Vector3(-1.0, 0.0, 0.0)
+	_r_elbow_axis = Vector3(-1.0, 0.0, 0.0)
 
 	var path: String = String(entry["path"])
 	var display_name: String = String(entry["name"])
@@ -321,6 +334,8 @@ func _load_character_entry(entry: Dictionary) -> void:
 					anim_player = _find_animation_player(root3d)
 					if anim_player != null and not anim_player.get_animation_list().is_empty():
 						_using_baked_anim = _play_best_run_animation()
+					if skeleton != null and not _using_baked_anim:
+						_apply_idle_bones(0.0, 0.0, 1.0)
 					loaded_model_path = path
 					model_loaded.emit(selected_character_id, display_name, path)
 					print("[TempleRun2] Loaded Character [", display_name, "]: ", path, " | Bones mapped: ", _bones.size())
@@ -422,10 +437,14 @@ func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 		"r_thigh": ["R_Thigh", "RightUpLeg", "thigh_r", "Thigh_R", "thigh.R", "mixamorig:RightUpLeg", "mixamorig_RightUpLeg", "upperleg_r"],
 		"r_calf": ["R_Calf", "RightLeg", "calf_r", "Calf_R", "shin_r", "shin.R", "lowerleg_r", "mixamorig:RightLeg", "mixamorig_RightLeg"],
 		"r_foot": ["R_Foot", "RightFoot", "foot_r", "Foot_R", "foot.R", "mixamorig:RightFoot", "mixamorig_RightFoot"],
+		"l_shoulder": ["L_Clavicle", "LeftShoulder", "clavicle_l", "shoulder_l", "mixamorig:LeftShoulder", "mixamorig_LeftShoulder"],
 		"l_upperarm": ["L_Upperarm", "LeftArm", "upperarm_l", "upper_arm.L", "UpperArm_L", "arm_l", "mixamorig:LeftArm", "mixamorig_LeftArm"],
 		"l_forearm": ["L_Forearm", "LeftForeArm", "forearm_l", "forearm.L", "ForeArm_L", "lowerarm_l", "mixamorig:LeftForeArm", "mixamorig_LeftForeArm"],
+		"l_hand": ["L_Hand", "LeftHand", "hand_l", "Hand_L", "hand.L", "mixamorig:LeftHand", "mixamorig_LeftHand"],
+		"r_shoulder": ["R_Clavicle", "RightShoulder", "clavicle_r", "shoulder_r", "mixamorig:RightShoulder", "mixamorig_RightShoulder"],
 		"r_upperarm": ["R_Upperarm", "RightArm", "upperarm_r", "upper_arm.R", "UpperArm_R", "arm_r", "mixamorig:RightArm", "mixamorig_RightArm"],
-		"r_forearm": ["R_Forearm", "RightForeArm", "forearm_r", "forearm.R", "ForeArm_R", "lowerarm_r", "mixamorig:RightForeArm", "mixamorig_RightForeArm"]
+		"r_forearm": ["R_Forearm", "RightForeArm", "forearm_r", "forearm.R", "ForeArm_R", "lowerarm_r", "mixamorig:RightForeArm", "mixamorig_RightForeArm"],
+		"r_hand": ["R_Hand", "RightHand", "hand_r", "Hand_R", "hand.R", "mixamorig:RightHand", "mixamorig_RightHand"]
 	}
 
 	var count: int = skel.get_bone_count()
@@ -446,7 +465,7 @@ func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 						break
 				if found_idx != -1:
 					break
-		# Smart fuzzy substring fallback for varied character rigs (Soldier, Werewolf, etc.)
+		# Smart fuzzy substring fallback for varied character rigs (Soldier, Fantasy Hero, Explorer, etc.)
 		if found_idx == -1:
 			found_idx = _fuzzy_find_bone(skel, count, key)
 		if found_idx != -1:
@@ -455,6 +474,63 @@ func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 			_rest_rot[key] = rest_xf.basis.orthonormalized().get_rotation_quaternion()
 			_rest_pos[key] = rest_xf.origin
 			_global_rest_inv[key] = skel.get_bone_global_rest(found_idx).basis.orthonormalized().inverse()
+
+	_calibrate_arm_rest_geometry(skel)
+
+func _calibrate_arm_rest_geometry(skel: Skeleton3D) -> void:
+	# Measure actual rest-pose upper-arm & forearm directions in Skeleton3D character space (+X=Left, +Y=Up, +Z=Forward).
+	# Automatically lowers 0-deg T-Pose rigs (like Mixamo Fantasy Hero) into natural -60 deg A-Pose
+	# AND computes exact anatomical forward-bending (+Z) elbow hinge axes for BOTH T-Pose and A-Pose rigs!
+	_l_shoulder_drop_z = 0.0
+	_r_shoulder_drop_z = 0.0
+	_l_upperarm_drop_z = 0.0
+	_r_upperarm_drop_z = 0.0
+	_l_elbow_axis = Vector3(-1.0, 0.0, 0.0)
+	_r_elbow_axis = Vector3(-1.0, 0.0, 0.0)
+
+	var target_arm_angle: float = -1.05 # ~60 deg below horizontal (natural A-Pose matching Soldier)
+
+	if _bones.has("l_upperarm") and _bones.has("l_forearm"):
+		var lu_pos: Vector3 = skel.get_bone_global_rest(int(_bones["l_upperarm"])).origin
+		var lf_pos: Vector3 = skel.get_bone_global_rest(int(_bones["l_forearm"])).origin
+		var l_u_dir: Vector3 = (lf_pos - lu_pos).normalized()
+		if l_u_dir.length_squared() > 0.01:
+			var l_ang: float = atan2(l_u_dir.y, maxf(0.01, l_u_dir.x))
+			var l_drop: float = clampf(target_arm_angle - l_ang, -1.35, 0.35)
+			if _bones.has("l_shoulder") and absf(l_drop) > 0.20:
+				_l_shoulder_drop_z = l_drop * 0.16
+				_l_upperarm_drop_z = l_drop * 0.84
+			else:
+				_l_upperarm_drop_z = l_drop
+			var l_f_dir: Vector3 = l_u_dir
+			if _bones.has("l_hand"):
+				var lh_pos: Vector3 = skel.get_bone_global_rest(int(_bones["l_hand"])).origin
+				if (lh_pos - lf_pos).length_squared() > 0.0000001:
+					l_f_dir = (lh_pos - lf_pos).normalized()
+			var lf_xy := Vector3(l_f_dir.x, l_f_dir.y, 0.0)
+			if lf_xy.length() > 0.001:
+				_l_elbow_axis = lf_xy.normalized().cross(Vector3(0.0, 0.0, 1.0)).normalized()
+
+	if _bones.has("r_upperarm") and _bones.has("r_forearm"):
+		var ru_pos: Vector3 = skel.get_bone_global_rest(int(_bones["r_upperarm"])).origin
+		var rf_pos: Vector3 = skel.get_bone_global_rest(int(_bones["r_forearm"])).origin
+		var r_u_dir: Vector3 = (rf_pos - ru_pos).normalized()
+		if r_u_dir.length_squared() > 0.01:
+			var r_ang: float = atan2(r_u_dir.y, maxf(0.01, -r_u_dir.x))
+			var r_drop: float = clampf(-(target_arm_angle - r_ang), -0.35, 1.35)
+			if _bones.has("r_shoulder") and absf(r_drop) > 0.20:
+				_r_shoulder_drop_z = r_drop * 0.16
+				_r_upperarm_drop_z = r_drop * 0.84
+			else:
+				_r_upperarm_drop_z = r_drop
+			var r_f_dir: Vector3 = r_u_dir
+			if _bones.has("r_hand"):
+				var rh_pos: Vector3 = skel.get_bone_global_rest(int(_bones["r_hand"])).origin
+				if (rh_pos - rf_pos).length_squared() > 0.0000001:
+					r_f_dir = (rh_pos - rf_pos).normalized()
+			var rf_xy := Vector3(r_f_dir.x, r_f_dir.y, 0.0)
+			if rf_xy.length() > 0.001:
+				_r_elbow_axis = rf_xy.normalized().cross(Vector3(0.0, 0.0, 1.0)).normalized()
 
 func _is_left_bone(low: String) -> bool:
 	return low.contains("left") or low.begins_with("l_") or low.ends_with("_l") or low.ends_with(".l") or low.contains("_l_")
@@ -499,6 +575,12 @@ func _fuzzy_find_bone(skel: Skeleton3D, count: int, key: String) -> int:
 			"r_foot":
 				if _is_right_bone(low) and low.contains("foot"):
 					return i
+			"l_shoulder":
+				if _is_left_bone(low) and (low.contains("clavicle") or low.contains("shoulder")):
+					return i
+			"r_shoulder":
+				if _is_right_bone(low) and (low.contains("clavicle") or low.contains("shoulder")):
+					return i
 			"l_upperarm":
 				if _is_left_bone(low) and (low.contains("upperarm") or low.contains("upper_arm") or (low.contains("arm") and not low.contains("fore") and not low.contains("lower"))):
 					return i
@@ -510,6 +592,12 @@ func _fuzzy_find_bone(skel: Skeleton3D, count: int, key: String) -> int:
 					return i
 			"r_forearm":
 				if _is_right_bone(low) and (low.contains("forearm") or low.contains("lowerarm") or low.contains("lower_arm")):
+					return i
+			"l_hand":
+				if _is_left_bone(low) and low.contains("hand") and not low.contains("thumb") and not low.contains("index") and not low.contains("mid") and not low.contains("ring") and not low.contains("pinky"):
+					return i
+			"r_hand":
+				if _is_right_bone(low) and low.contains("hand") and not low.contains("thumb") and not low.contains("index") and not low.contains("mid") and not low.contains("ring") and not low.contains("pinky"):
 					return i
 	return -1
 
@@ -531,6 +619,23 @@ func _rotate_bone_char_space(key: String, pitch_x: float, yaw_y: float = 0.0, ro
 		var ax_z: Vector3 = (inv_basis * Vector3(0.0, 0.0, 1.0)).normalized()
 		q_delta = q_delta * Quaternion(ax_z, roll_z)
 
+	var target_q: Quaternion = (rest_q * q_delta).normalized()
+	if blend < 0.999:
+		var current_q: Quaternion = skeleton.get_bone_pose_rotation(idx)
+		skeleton.set_bone_pose_rotation(idx, current_q.slerp(target_q, clampf(blend, 0.0, 1.0)))
+	else:
+		skeleton.set_bone_pose_rotation(idx, target_q)
+
+func _rotate_bone_axis_char_space(key: String, axis_char: Vector3, angle: float, blend: float = 1.0) -> void:
+	if skeleton == null or not _bones.has(key):
+		return
+	var idx: int = int(_bones[key])
+	var rest_q: Quaternion = _rest_rot[key]
+	var inv_basis: Basis = _global_rest_inv[key]
+	var q_delta := Quaternion.IDENTITY
+	if absf(angle) > 0.0001 and axis_char.length_squared() > 0.0001:
+		var ax_local: Vector3 = (inv_basis * axis_char.normalized()).normalized()
+		q_delta = Quaternion(ax_local, angle)
 	var target_q: Quaternion = (rest_q * q_delta).normalized()
 	if blend < 0.999:
 		var current_q: Quaternion = skeleton.get_bone_pose_rotation(idx)
@@ -882,6 +987,8 @@ func reset_player() -> void:
 	model_pivot.scale = Vector3.ONE
 	if skeleton != null:
 		skeleton.reset_bone_poses()
+		if not _using_baked_anim:
+			_apply_idle_bones(0.0, 0.0, 1.0)
 
 func revive_player(speed: float) -> void:
 	is_crashed = false
@@ -1074,6 +1181,24 @@ func _process(delta: float) -> void:
 	else:
 		_animate_sprint(dt, blend)
 
+func _apply_idle_bones(breathe: float, head_yaw: float, blend: float) -> void:
+	_rotate_bone_char_space("waist", 0.03 + breathe * 0.02, 0.0, 0.0, blend)
+	_rotate_bone_char_space("spine1", 0.02 + breathe * 0.025, 0.0, 0.0, blend)
+	_rotate_bone_char_space("spine2", breathe * 0.02, 0.0, 0.0, blend)
+	_rotate_bone_char_space("head", -0.02, head_yaw, 0.0, blend)
+	_rotate_bone_char_space("l_thigh", -0.04, 0.0, 0.03, blend)
+	_rotate_bone_char_space("l_calf", 0.08, 0.0, 0.0, blend)
+	_rotate_bone_char_space("l_foot", -0.04, 0.0, 0.0, blend)
+	_rotate_bone_char_space("r_thigh", 0.04, 0.0, -0.03, blend)
+	_rotate_bone_char_space("r_calf", 0.06, 0.0, 0.0, blend)
+	_rotate_bone_char_space("r_foot", -0.04, 0.0, 0.0, blend)
+	_rotate_bone_char_space("l_shoulder", 0.0, 0.0, _l_shoulder_drop_z, blend)
+	_rotate_bone_char_space("r_shoulder", 0.0, 0.0, _r_shoulder_drop_z, blend)
+	_rotate_bone_char_space("l_upperarm", 0.08 + breathe * 0.03, 0.0, _l_upperarm_drop_z - 0.20, blend)
+	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, 0.42 + breathe * 0.04, blend)
+	_rotate_bone_char_space("r_upperarm", 0.08 + breathe * 0.03, 0.0, _r_upperarm_drop_z + 0.20, blend)
+	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, 0.42 + breathe * 0.04, blend)
+
 func _animate_idle(dt: float) -> void:
 	run_cycle += dt * 2.3
 	var breathe: float = sin(run_cycle)
@@ -1093,20 +1218,7 @@ func _animate_idle(dt: float) -> void:
 	_idle_frame += 1
 	if _idle_frame % 2 != 0:
 		return
-	_rotate_bone_char_space("waist", 0.03 + breathe * 0.02, 0.0, 0.0, blend)
-	_rotate_bone_char_space("spine1", 0.02 + breathe * 0.025, 0.0, 0.0, blend)
-	_rotate_bone_char_space("spine2", breathe * 0.02, 0.0, 0.0, blend)
-	_rotate_bone_char_space("head", -0.02, sin(run_cycle * 0.5) * 0.14, 0.0, blend)
-	_rotate_bone_char_space("l_thigh", -0.04, 0.0, 0.03, blend)
-	_rotate_bone_char_space("l_calf", 0.08, 0.0, 0.0, blend)
-	_rotate_bone_char_space("l_foot", -0.04, 0.0, 0.0, blend)
-	_rotate_bone_char_space("r_thigh", 0.04, 0.0, -0.03, blend)
-	_rotate_bone_char_space("r_calf", 0.06, 0.0, 0.0, blend)
-	_rotate_bone_char_space("r_foot", -0.04, 0.0, 0.0, blend)
-	_rotate_bone_char_space("l_upperarm", 0.08 + breathe * 0.03, 0.0, -0.18, blend)
-	_rotate_bone_char_space("l_forearm", -0.45, 0.0, 0.0, blend)
-	_rotate_bone_char_space("r_upperarm", 0.08 + breathe * 0.03, 0.0, 0.18, blend)
-	_rotate_bone_char_space("r_forearm", -0.45, 0.0, 0.0, blend)
+	_apply_idle_bones(breathe, sin(run_cycle * 0.5) * 0.14, blend)
 
 func _animate_sprint(dt: float, blend: float) -> void:
 	var stride_freq: float = clampf(current_run_speed * 0.58, 11.5, 19.5)
@@ -1150,15 +1262,17 @@ func _animate_sprint(dt: float, blend: float) -> void:
 	_rotate_bone_char_space("r_calf", r_calf_x, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_foot", r_foot_x, 0.0, 0.0, blend)
 
-	var l_arm_x: float = s * 0.82 - 0.08
-	var r_arm_x: float = -s * 0.82 - 0.08
-	var l_elbow_x: float = -1.25 - maxf(0.0, -s) * 0.35
-	var r_elbow_x: float = -1.25 - maxf(0.0, s) * 0.35
+	var l_arm_x: float = s * 0.88 - 0.08
+	var r_arm_x: float = -s * 0.88 - 0.08
+	var l_elbow_bend: float = 1.28 + maxf(0.0, -s) * 0.36
+	var r_elbow_bend: float = 1.28 + maxf(0.0, s) * 0.36
 
-	_rotate_bone_char_space("l_upperarm", l_arm_x, 0.0, -0.22, blend)
-	_rotate_bone_char_space("l_forearm", l_elbow_x, 0.0, 0.0, blend)
-	_rotate_bone_char_space("r_upperarm", r_arm_x, 0.0, 0.22, blend)
-	_rotate_bone_char_space("r_forearm", r_elbow_x, 0.0, 0.0, blend)
+	_rotate_bone_char_space("l_shoulder", 0.0, s * 0.06, _l_shoulder_drop_z, blend)
+	_rotate_bone_char_space("r_shoulder", 0.0, s * 0.06, _r_shoulder_drop_z, blend)
+	_rotate_bone_char_space("l_upperarm", l_arm_x, -0.08, _l_upperarm_drop_z - 0.22, blend)
+	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, l_elbow_bend, blend)
+	_rotate_bone_char_space("r_upperarm", r_arm_x, 0.08, _r_upperarm_drop_z + 0.22, blend)
+	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, r_elbow_bend, blend)
 
 func _animate_jump(_dt: float, blend: float) -> void:
 	model_pivot.position.y = lerpf(model_pivot.position.y, 0.05, blend)
@@ -1183,10 +1297,12 @@ func _animate_jump(_dt: float, blend: float) -> void:
 	_rotate_bone_char_space("r_calf", 0.85, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_foot", 0.30, 0.0, 0.0, blend)
 
-	_rotate_bone_char_space("l_upperarm", -1.15 - rise * 0.35, 0.0, -0.32, blend)
-	_rotate_bone_char_space("l_forearm", -0.95, 0.0, 0.0, blend)
-	_rotate_bone_char_space("r_upperarm", -0.85 - rise * 0.35, 0.0, 0.32, blend)
-	_rotate_bone_char_space("r_forearm", -1.05, 0.0, 0.0, blend)
+	_rotate_bone_char_space("l_shoulder", 0.0, 0.0, _l_shoulder_drop_z, blend)
+	_rotate_bone_char_space("r_shoulder", 0.0, 0.0, _r_shoulder_drop_z, blend)
+	_rotate_bone_char_space("l_upperarm", -1.15 - rise * 0.35, 0.0, _l_upperarm_drop_z - 0.28, blend)
+	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, 0.98, blend)
+	_rotate_bone_char_space("r_upperarm", -0.85 - rise * 0.35, 0.0, _r_upperarm_drop_z + 0.28, blend)
+	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, 1.08, blend)
 
 func _animate_slide(_dt: float, blend: float) -> void:
 	model_pivot.position.y = lerpf(model_pivot.position.y, -0.58, blend)
@@ -1206,10 +1322,12 @@ func _animate_slide(_dt: float, blend: float) -> void:
 	_rotate_bone_char_space("r_thigh", 0.15, 0.0, 0.0, blend)
 	_rotate_bone_char_space("r_calf", 1.65, 0.0, 0.0, blend)
 
-	_rotate_bone_char_space("l_upperarm", -0.55, 0.0, -0.55, blend)
-	_rotate_bone_char_space("l_forearm", -0.65, 0.0, 0.0, blend)
-	_rotate_bone_char_space("r_upperarm", 0.45, 0.0, 0.45, blend)
-	_rotate_bone_char_space("r_forearm", -0.75, 0.0, 0.0, blend)
+	_rotate_bone_char_space("l_shoulder", 0.0, 0.0, _l_shoulder_drop_z, blend)
+	_rotate_bone_char_space("r_shoulder", 0.0, 0.0, _r_shoulder_drop_z, blend)
+	_rotate_bone_char_space("l_upperarm", -0.55, 0.0, _l_upperarm_drop_z - 0.28, blend)
+	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, 0.72, blend)
+	_rotate_bone_char_space("r_upperarm", 0.45, 0.0, _r_upperarm_drop_z + 0.28, blend)
+	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, 0.80, blend)
 
 func _animate_crash(dt: float) -> void:
 	var t: float = clampf(crash_timer * 3.8, 0.0, 1.0)
@@ -1221,8 +1339,12 @@ func _animate_crash(dt: float) -> void:
 	_rotate_bone_char_space("waist", -0.35 * t, 0.0, 0.0, blend)
 	_rotate_bone_char_space("l_thigh", -0.45 * t, 0.0, -0.25 * t, blend)
 	_rotate_bone_char_space("r_thigh", -0.25 * t, 0.0, 0.25 * t, blend)
-	_rotate_bone_char_space("l_upperarm", -1.4 * t, 0.0, -0.65 * t, blend)
-	_rotate_bone_char_space("r_upperarm", -1.2 * t, 0.0, 0.65 * t, blend)
+	_rotate_bone_char_space("l_shoulder", 0.0, 0.0, _l_shoulder_drop_z, blend)
+	_rotate_bone_char_space("r_shoulder", 0.0, 0.0, _r_shoulder_drop_z, blend)
+	_rotate_bone_char_space("l_upperarm", -1.4 * t, 0.0, _l_upperarm_drop_z - 0.30 * t, blend)
+	_rotate_bone_axis_char_space("l_forearm", _l_elbow_axis, 0.85 * t, blend)
+	_rotate_bone_char_space("r_upperarm", -1.2 * t, 0.0, _r_upperarm_drop_z + 0.30 * t, blend)
+	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, 0.85 * t, blend)
 
 func _spawn_dust_burst(count: int) -> void:
 	var spawned: int = 0
