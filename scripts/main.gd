@@ -438,14 +438,16 @@ func _on_character_animation_pressed(anim_name: String) -> void:
 		player.call("play_showcase_animation", anim_name)
 
 func _sync_dragon_hud() -> void:
-	if is_instance_valid(hud) and is_instance_valid(dragon_showcase):
-		hud.call(
-			"configure_dragon_animations",
-			dragon_showcase.call("get_animations"),
-			String(dragon_showcase.call("get_active_animation")),
-			String(dragon_showcase.call("get_fire_mode")),
-			bool(dragon_showcase.call("get_is_paused"))
-		)
+	if is_instance_valid(hud) and is_instance_valid(dragon_showcase) and dragon_showcase.has_method("get_animations"):
+		var raw_anims: Variant = dragon_showcase.call("get_animations")
+		if raw_anims is Array:
+			hud.call(
+				"configure_dragon_animations",
+				raw_anims,
+				String(dragon_showcase.call("get_active_animation")),
+				String(dragon_showcase.call("get_fire_mode")),
+				bool(dragon_showcase.call("get_is_paused"))
+			)
 
 func _on_dragon_animations_ready(_anims: Array[Dictionary], _active_anim: String) -> void:
 	_sync_dragon_hud()

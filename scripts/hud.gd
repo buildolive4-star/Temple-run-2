@@ -320,6 +320,7 @@ func _build_all_pages() -> void:
 	_build_revive_page(root)
 	_build_gameover_page(root)
 	_build_toast(root)
+	_hide_all_pages()
 
 func _build_toast(parent: Control) -> void:
 	toast_panel = PanelContainer.new()
@@ -2055,9 +2056,13 @@ func _refresh_anim_strip_styles() -> void:
 			else:
 				_style_button(btn, Color(0.10, 0.16, 0.28), Color(0.38, 0.64, 0.92), Color(0.88, 0.94, 1.0), 13, 13)
 
-func configure_dragon_animations(anims: Array[Dictionary], active_anim: String, fire_mode: String = "auto", is_paused: bool = false) -> void:
-	var needs_rebuild: bool = (anims.size() != _dragon_anim_catalog.size()) or _dragon_buttons_home.is_empty()
-	_dragon_anim_catalog = anims
+func configure_dragon_animations(anims: Array, active_anim: String, fire_mode: String = "auto", is_paused: bool = false) -> void:
+	var typed_anims: Array[Dictionary] = []
+	for item_var: Variant in anims:
+		if item_var is Dictionary:
+			typed_anims.append(item_var as Dictionary)
+	var needs_rebuild: bool = (typed_anims.size() != _dragon_anim_catalog.size()) or _dragon_buttons_home.is_empty()
+	_dragon_anim_catalog = typed_anims
 	_dragon_active_anim = active_anim
 	_dragon_fire_mode = fire_mode
 	_dragon_paused = is_paused
@@ -2099,9 +2104,10 @@ func _refresh_dragon_controls_styles() -> void:
 	for fire_map: Dictionary in [_dragon_fire_btns_home, _dragon_fire_btns_char]:
 		for mode_var: Variant in fire_map.keys():
 			var mode_k: String = String(mode_var)
-			var fb: Button = fire_map[mode_k]
-			if not is_instance_valid(fb):
+			var fb_var: Variant = fire_map[mode_k]
+			if not (fb_var is Button) or not is_instance_valid(fb_var):
 				continue
+			var fb: Button = fb_var as Button
 			if mode_k == _dragon_fire_mode:
 				var bg: Color = Color(0.92, 0.44, 0.08) if mode_k == "auto" else (Color(0.86, 0.22, 0.08) if mode_k == "on" else Color(0.32, 0.38, 0.48))
 				var bd: Color = Color(1.0, 0.88, 0.34) if mode_k != "off" else Color(0.76, 0.84, 0.96)
@@ -2109,8 +2115,9 @@ func _refresh_dragon_controls_styles() -> void:
 			else:
 				_style_compact_button(fb, Color(0.11, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.90, 0.96), 11, 11)
 
-	for pb: Button in [_dragon_pause_btn_home, _dragon_pause_btn_char]:
-		if is_instance_valid(pb):
+	for pb_var: Variant in [_dragon_pause_btn_home, _dragon_pause_btn_char]:
+		if pb_var is Button and is_instance_valid(pb_var):
+			var pb: Button = pb_var as Button
 			pb.text = "▶ Play" if _dragon_paused else "⏸ Pause"
 			if _dragon_paused:
 				_style_compact_button(pb, Color(0.14, 0.68, 0.28), Color(0.58, 1.0, 0.56), Color.WHITE, 12, 11)
@@ -2120,9 +2127,10 @@ func _refresh_dragon_controls_styles() -> void:
 	for btn_map: Dictionary in [_dragon_buttons_home, _dragon_buttons_char]:
 		for key_var: Variant in btn_map.keys():
 			var anim_id: String = String(key_var)
-			var btn: Button = btn_map[anim_id]
-			if not is_instance_valid(btn):
+			var btn_var: Variant = btn_map[anim_id]
+			if not (btn_var is Button) or not is_instance_valid(btn_var):
 				continue
+			var btn: Button = btn_var as Button
 			if anim_id == _dragon_active_anim:
 				_style_compact_button(btn, Color(0.90, 0.34, 0.08), Color(1.0, 0.88, 0.34), Color.WHITE, 12, 11)
 			else:

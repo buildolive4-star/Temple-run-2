@@ -2128,16 +2128,18 @@ func _setup_fire_dragon_obstacle_pool() -> void:
 					root3d.scale = Vector3(s, s, s)
 					var c: Vector3 = aabb.get_center()
 					root3d.position = Vector3(-c.x * s, -aabb.position.y * s, -c.z * s)
-					# Dragon faces -X in model space -> +90 deg Y aims head & fire +Z toward incoming player!
-					root3d.rotation_degrees.y = 90.0
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 						m.visibility_range_end = 82.0
 					_collect_dragon_fire_nodes(root3d, fire_nodes)
 					ap = _find_animation_player(root3d)
 					if ap != null:
-						ap.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_MANUAL
-					pivot.add_child(root3d)
+						ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+					# Dragon faces -X in model space -> +90 deg Y on align_pivot aims head & fire +Z toward incoming player!
+					var align_pivot := Node3D.new()
+					align_pivot.rotation_degrees.y = 90.0
+					align_pivot.add_child(root3d)
+					pivot.add_child(align_pivot)
 				else:
 					root3d.queue_free()
 					_build_fallback_goblin(pivot)

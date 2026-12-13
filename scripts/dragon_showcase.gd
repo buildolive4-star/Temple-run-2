@@ -99,17 +99,19 @@ func _load_dragon() -> void:
 	root3d.scale = Vector3(s, s, s)
 	var c: Vector3 = combined.get_center()
 	root3d.position = Vector3(-c.x * s, -combined.position.y * s, -c.z * s)
-	# Dragon head + fire point along -X in model space -> +90 deg Y aims directly +Z toward camera!
-	root3d.rotation_degrees.y = 90.0
 
-	_pivot.add_child(root3d)
+	# Dragon head + fire point along -X in model space -> +90 deg Y on parent pivot aims directly +Z toward camera!
+	var align_pivot := Node3D.new()
+	align_pivot.rotation_degrees.y = 90.0
+	align_pivot.add_child(root3d)
+	_pivot.add_child(align_pivot)
 	_model_root = root3d
 	_collect_fire_nodes(root3d)
 
 	_anim_player = _find_animation_player(root3d)
 	if _anim_player != null:
 		# Manual advance lets _process apply fire_mode override deterministically after every animation tick!
-		_anim_player.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_MANUAL
+		_anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		_build_anim_list()
 		if not _anims.is_empty():
 			var initial_anim: String = String(_anims[0]["id"])
