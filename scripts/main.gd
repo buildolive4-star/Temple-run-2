@@ -31,6 +31,8 @@ var world_env: WorldEnvironment
 var sun_light: DirectionalLight3D
 var sky_backdrop: MeshInstance3D
 var sky_mat_ref: StandardMaterial3D
+var _tex_sky_default: Texture2D
+var _tex_sky_ice: Texture2D
 var _sky_tex_aspect: float = 0.5628
 var _last_sky_fov: float = -1.0
 var _last_vp_size: Vector2 = Vector2.ZERO
@@ -58,7 +60,7 @@ var camera_shake: float = 0.0
 
 var selected_character_id: String = "soldier"
 var selected_character_name: String = "Soldier"
-var selected_mode: int = 0 # 0 = Temple Run, 1 = Jungle Run, 2 = Sky Run
+var selected_mode: int = 3 # 0 = Temple Run, 1 = Jungle Run, 2 = Sky Run, 3 = Ice Kingdom
 var quality_mode: int = 1
 var difficulty_mode: int = 1 # 0 = Easy, 1 = Medium, 2 = Hard
 var _diff_pwr_mult: float = 1.0
@@ -210,7 +212,7 @@ func _setup_environment_and_lights() -> void:
 	add_child(sun_light)
 
 func _apply_mode_theme(mode_id: int) -> void:
-	selected_mode = clampi(mode_id, 0, 2)
+	selected_mode = clampi(mode_id, 0, 3)
 	if is_instance_valid(spawner):
 		spawner.call("set_mode_theme", selected_mode)
 	if is_instance_valid(world_env) and world_env.environment != null and is_instance_valid(sun_light):
@@ -220,23 +222,48 @@ func _apply_mode_theme(mode_id: int) -> void:
 				# Jungle Run (Lush Emerald Tropical Sunlight)
 				env.background_color = Color(0.10, 0.36, 0.24)
 				env.ambient_light_color = Color(0.84, 0.98, 0.84)
+				env.ambient_light_energy = 0.98
 				sun_light.light_color = Color(0.92, 1.0, 0.82)
 				if sky_mat_ref != null:
+					if _tex_sky_default != null:
+						sky_mat_ref.albedo_texture = _tex_sky_default
+						_sky_tex_aspect = float(_tex_sky_default.get_width()) / maxf(float(_tex_sky_default.get_height()), 1.0)
 					sky_mat_ref.albedo_color = Color(0.84, 1.0, 0.86)
 			2:
 				# Sky Run (Radiant Celestial Azure)
 				env.background_color = Color(0.18, 0.54, 0.92)
 				env.ambient_light_color = Color(0.86, 0.94, 1.0)
+				env.ambient_light_energy = 0.98
 				sun_light.light_color = Color(0.94, 0.98, 1.0)
 				if sky_mat_ref != null:
+					if _tex_sky_default != null:
+						sky_mat_ref.albedo_texture = _tex_sky_default
+						_sky_tex_aspect = float(_tex_sky_default.get_width()) / maxf(float(_tex_sky_default.get_height()), 1.0)
 					sky_mat_ref.albedo_color = Color(0.86, 0.95, 1.0)
+			3:
+				# Ice Kingdom (Crisp Snowy Mountain Peaks & Frozen Sapphire Sky)
+				env.background_color = Color(0.22, 0.56, 0.92)
+				env.ambient_light_color = Color(0.88, 0.96, 1.0)
+				env.ambient_light_energy = 1.06
+				sun_light.light_color = Color(0.95, 0.98, 1.0)
+				if sky_mat_ref != null:
+					var active_ice_tex: Texture2D = _tex_sky_ice if _tex_sky_ice != null else _tex_sky_default
+					if active_ice_tex != null:
+						sky_mat_ref.albedo_texture = active_ice_tex
+						_sky_tex_aspect = float(active_ice_tex.get_width()) / maxf(float(active_ice_tex.get_height()), 1.0)
+					sky_mat_ref.albedo_color = Color(1.0, 1.0, 1.0)
 			_:
 				# Temple Run (Golden Ancient Sunrise)
 				env.background_color = Color(0.16, 0.44, 0.78)
 				env.ambient_light_color = Color(0.98, 0.92, 0.82)
+				env.ambient_light_energy = 0.98
 				sun_light.light_color = Color(1.0, 0.95, 0.82)
 				if sky_mat_ref != null:
+					if _tex_sky_default != null:
+						sky_mat_ref.albedo_texture = _tex_sky_default
+						_sky_tex_aspect = float(_tex_sky_default.get_width()) / maxf(float(_tex_sky_default.get_height()), 1.0)
 					sky_mat_ref.albedo_color = Color(1.0, 1.0, 1.0)
+	_update_sky_backdrop_transform(true)
 
 func _setup_camera() -> void:
 	camera = Camera3D.new()
@@ -250,12 +277,17 @@ func _setup_camera() -> void:
 	_setup_sky_backdrop()
 
 func _setup_sky_backdrop() -> void:
-	if not ResourceLoader.exists("res://assets/textures/sky_backdrop.png"):
+	if ResourceLoader.exists("res://assets/textures/sky_backdrop.png"):
+		var r_def: Resource = load("res://assets/textures/sky_backdrop.png")
+		if r_def is Texture2D:
+			_tex_sky_default = r_def as Texture2D
+	if ResourceLoader.exists("res://assets/textures/ice_sky_backdrop.png"):
+		var r_ice: Resource = load("res://assets/textures/ice_sky_backdrop.png")
+		if r_ice is Texture2D:
+			_tex_sky_ice = r_ice as Texture2D
+	var tex: Texture2D = _tex_sky_ice if (selected_mode == 3 and _tex_sky_ice != null) else _tex_sky_default
+	if tex == null:
 		return
-	var res: Resource = load("res://assets/textures/sky_backdrop.png")
-	if not (res is Texture2D):
-		return
-	var tex: Texture2D = res as Texture2D
 	_sky_tex_aspect = float(tex.get_width()) / maxf(float(tex.get_height()), 1.0)
 
 	var quad := QuadMesh.new()
@@ -900,13 +932,22 @@ func _process(delta: float) -> void:
 			next_phase = 1
 		if next_phase != _intro_phase:
 			_intro_phase = next_phase
-			match _intro_phase:
-				0:
-					hud.call("update_intro_caption", "JUNGLE & TEMPLE TOUR", "Golden Sunrise • Sacred Mandirs & Ancient Forest")
-				1:
-					hud.call("update_intro_caption", "DEMON TEMPLE GATE", "Swipe, Jump & Slide Through Ancient Obstacles")
-				_:
-					hud.call("update_intro_caption", "GET READY • RUN!", "Grab Shield, Magnet, Turbo & 2X Powerups!")
+			if selected_mode == 3:
+				match _intro_phase:
+					0:
+						hud.call("update_intro_caption", "ICE KINGDOM TOUR", "Snowy Mountain Peaks • Crystal Sky & Frozen Bridge")
+					1:
+						hud.call("update_intro_caption", "FROZEN ICE ARCH GATE", "Dodge Ice Dragons, Snowy Pines & Frost Crystals")
+					_:
+						hud.call("update_intro_caption", "GET READY • RUN!", "Grab Shield, Magnet, Turbo & 2X Powerups!")
+			else:
+				match _intro_phase:
+					0:
+						hud.call("update_intro_caption", "JUNGLE & TEMPLE TOUR", "Golden Sunrise • Sacred Mandirs & Ancient Forest")
+					1:
+						hud.call("update_intro_caption", "DEMON TEMPLE GATE", "Swipe, Jump & Slide Through Ancient Obstacles")
+					_:
+						hud.call("update_intro_caption", "GET READY • RUN!", "Grab Shield, Magnet, Turbo & 2X Powerups!")
 		if _intro_timer >= INTRO_DURATION:
 			_begin_active_gameplay()
 
@@ -1091,7 +1132,7 @@ func _load_save_data() -> void:
 		var loaded_char: String = _cfg_str(cfg, "player", "character_id", "soldier")
 		# Soldier is primary default hero; also allow Fantasy Hero & Explorer!
 		selected_character_id = loaded_char if _is_valid_hero_id(loaded_char) else "soldier"
-		selected_mode = clampi(_cfg_int(cfg, "player", "selected_mode", 0), 0, 2)
+		selected_mode = clampi(_cfg_int(cfg, "player", "selected_mode", 3), 0, 3)
 		upgrade_health_lvl = clampi(_cfg_int(cfg, "upgrades", "health", 1), 1, 10)
 		upgrade_speed_lvl = clampi(_cfg_int(cfg, "upgrades", "speed", 1), 1, 10)
 		upgrade_defense_lvl = clampi(_cfg_int(cfg, "upgrades", "defense", 1), 1, 10)

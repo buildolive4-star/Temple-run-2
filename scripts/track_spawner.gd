@@ -32,10 +32,16 @@ const MAGNET_POOL_SIZE: int = 1
 const BOOST_POOL_SIZE: int = 1
 const MULT_POOL_SIZE: int = 1
 const REVIVE_POOL_SIZE: int = 1
+const ICE_ARCH_POOL_SIZE: int = 3
+const ICE_HURDLE_POOL_SIZE: int = 3
+const ICE_CRYSTAL_POOL_SIZE: int = 3
+const ICE_PINE_POOL_SIZE: int = 2
+const ICE_DRAGON_POOL_SIZE: int = 2
 const COIN_POOL_SIZE: int = 24
 
 const SEARCH_FOLDERS: Array[String] = [
 	"res://",
+	"res://assets/ice_world",
 	"res://processed/models",
 	"res://Asset",
 	"res://incoming/models"
@@ -67,6 +73,19 @@ var _boost_pool: Array[Dictionary] = []         # Glowing Running Speed Sticker 
 var _mult_pool: Array[Dictionary] = []          # Glowing 2X Coins Sticker (Royal Gold)
 var _revive_pool: Array[Dictionary] = []        # Rare Glowing Diamond Revival Heart (Sapphire Blue)
 
+# Ice Kingdom (Mode 3) dedicated 3D pools & guardian landmarks
+var _ice_hurdle_pool: Array[Dictionary] = []    # Snowy Ice Tree Low Hurdle (Jump Over!)
+var _ice_arch_pool: Array[Dictionary] = []      # Single-Lane Ice Arch (Slide Under!)
+var _ice_crystal_pool: Array[Dictionary] = []   # Glowing Ice Crystal Formation (Swipe Dodge!)
+var _ice_pine_pool: Array[Dictionary] = []      # Tall Snowy Pine Tree (Swipe Dodge!)
+var _ice_dragon_pool: Array[Dictionary] = []    # Swooping Ice Dragon Boss (Swipe Dodge!)
+var _ice_guardian_dragons: Array[Dictionary] = []
+var _ice_seg_holders: Array[Node3D] = []
+var _temple_seg_holders: Array[Node3D] = []
+var _gate_temple_nodes: Array[Node3D] = []
+var _gate_ice_nodes: Array[Node3D] = []
+var active_mode: int = 0
+
 # ALL 32 Spinning 3D Gold Coins rendered in ONE SINGLE GPU DRAW CALL via MultiMeshInstance3D!
 var _coin_mmi: MultiMeshInstance3D
 var _coin_mesh_xf: Transform3D = Transform3D.IDENTITY
@@ -87,7 +106,7 @@ var _revive_spawn_queued: bool = false
 
 var _load_step: int = 0
 var _load_timer: float = 0.0
-const TOTAL_LOAD_STEPS: int = 14
+const TOTAL_LOAD_STEPS: int = 16
 
 # Shared materials
 var mat_stone_floor: StandardMaterial3D
@@ -111,6 +130,10 @@ var mat_mult_glow: StandardMaterial3D
 var mat_revive_glow: StandardMaterial3D
 var mat_goblin_skin: StandardMaterial3D
 var mat_goblin_ring: StandardMaterial3D
+var mat_snow_bank: StandardMaterial3D
+var mat_ice_base: StandardMaterial3D
+var mat_ice_lane: StandardMaterial3D
+var mat_ice_dragon_ring: StandardMaterial3D
 
 # Shared reusable meshes & batched segment ArrayMeshes
 var mesh_road: BoxMesh
@@ -192,7 +215,21 @@ func set_animations_active(active: bool) -> void:
 	_animations_active = active
 
 func set_mode_theme(mode_id: int) -> void:
-	match mode_id:
+	active_mode = clampi(mode_id, 0, 3)
+	var is_ice: bool = (active_mode == 3)
+	for th: Node3D in _temple_seg_holders:
+		if is_instance_valid(th):
+			th.visible = not is_ice
+	for ih: Node3D in _ice_seg_holders:
+		if is_instance_valid(ih):
+			ih.visible = is_ice
+	for gt: Node3D in _gate_temple_nodes:
+		if is_instance_valid(gt):
+			gt.visible = not is_ice
+	for gi: Node3D in _gate_ice_nodes:
+		if is_instance_valid(gi):
+			gi.visible = is_ice
+	match active_mode:
 		1:
 			mat_stone_floor.albedo_color = Color(0.84, 0.96, 0.80)
 			mat_carved_trim.albedo_color = Color(0.76, 0.92, 0.72)
@@ -205,6 +242,12 @@ func set_mode_theme(mode_id: int) -> void:
 			mat_jungle_bank.albedo_color = Color(0.68, 0.86, 1.0)
 			mat_moss_stone.albedo_color = Color(0.24, 0.58, 0.88)
 			mat_gold_inlay.albedo_color = Color(0.32, 0.88, 1.0)
+		3:
+			mat_stone_floor.albedo_color = Color(0.82, 0.94, 1.0)
+			mat_carved_trim.albedo_color = Color(0.72, 0.90, 1.0)
+			mat_jungle_bank.albedo_color = Color(0.90, 0.96, 1.0)
+			mat_moss_stone.albedo_color = Color(0.46, 0.84, 1.0)
+			mat_gold_inlay.albedo_color = Color(0.32, 0.92, 1.0)
 		_:
 			mat_stone_floor.albedo_color = Color(1.0, 1.0, 1.0)
 			mat_carved_trim.albedo_color = Color(1.0, 1.0, 1.0)
@@ -242,11 +285,14 @@ func _process(delta: float) -> void:
 
 	_anim_frame += 1
 	_animate_active_powerups(_anim_time, dt)
-	_animate_active_fires(_anim_time)
-	# 30Hz smooth bone updates for distant/active skinned obstacles = 50% less mobile CPU skinning!
-	if _anim_frame % 2 == 0:
-		_animate_active_crystals(_anim_time)
-		_animate_active_goblins(_anim_time)
+	if active_mode == 3:
+		_animate_ice_world(_anim_time)
+	else:
+		_animate_active_fires(_anim_time)
+		# 30Hz smooth bone updates for distant/active skinned obstacles = 50% less mobile CPU skinning!
+		if _anim_frame % 2 == 0:
+			_animate_active_crystals(_anim_time)
+			_animate_active_goblins(_anim_time)
 
 func _run_next_load_step() -> void:
 	match _load_step:
@@ -309,9 +355,16 @@ func _run_next_load_step() -> void:
 				[2],
 				9.2, 11.4, 14.0, -0.35, 0.88, 1.08, false, 1, true
 			)
+			environment_progress.emit(14, TOTAL_LOAD_STEPS, "Sakura & Forest")
+		14:
+			_setup_ice_world_segments_and_gates()
+			environment_progress.emit(15, TOTAL_LOAD_STEPS, "Ice Bridge & Frost Gates")
+		15:
+			_setup_ice_world_obstacles_and_dragons()
 			is_world_loaded = true
+			set_mode_theme(active_mode)
 			reset_track()
-			environment_progress.emit(14, TOTAL_LOAD_STEPS, "Jungle World Ready!")
+			environment_progress.emit(16, TOTAL_LOAD_STEPS, "All Worlds Ready!")
 	_load_step += 1
 
 func _load_tex_safe(path: String) -> Texture2D:
@@ -452,6 +505,29 @@ func _create_materials() -> void:
 	mat_flame = StandardMaterial3D.new()
 	mat_flame.albedo_color = Color(1.0, 0.68, 0.16)
 	mat_flame.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var snow_albedo: Texture2D = _load_tex_safe("res://assets/textures/snow_ground_albedo.png")
+	mat_snow_bank = StandardMaterial3D.new()
+	if snow_albedo != null:
+		mat_snow_bank.albedo_texture = snow_albedo
+	else:
+		mat_snow_bank.albedo_color = Color(0.84, 0.94, 1.0)
+	mat_snow_bank.roughness = 0.88
+	mat_snow_bank.uv1_scale = Vector3(5.0, 4.0, 1.0)
+	mat_snow_bank.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+	mat_ice_base = StandardMaterial3D.new()
+	mat_ice_base.albedo_color = Color(0.22, 0.56, 0.86)
+	mat_ice_base.roughness = 0.25
+	mat_ice_base.metallic = 0.15
+
+	mat_ice_lane = StandardMaterial3D.new()
+	mat_ice_lane.albedo_color = Color(0.38, 0.94, 1.0)
+	mat_ice_lane.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	mat_ice_dragon_ring = StandardMaterial3D.new()
+	mat_ice_dragon_ring.albedo_color = Color(0.26, 0.86, 1.0)
+	mat_ice_dragon_ring.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 func _create_shared_meshes() -> void:
 	mesh_road = BoxMesh.new()
@@ -630,25 +706,35 @@ func _build_track_pool() -> void:
 func _create_temple_segment(seg_index: int) -> Node3D:
 	var root := Node3D.new()
 
+	var temple_holder := Node3D.new()
+	root.add_child(temple_holder)
+	_temple_seg_holders.append(temple_holder)
+
 	# 1. Standard Full 3-Lane Stone Road + Gold Lane Lines (100% Solid Continuous Bridge)
 	var road_full: MeshInstance3D = _make_mesh(mesh_road, mat_stone_floor, Vector3(0.0, -0.4, 0.0))
-	root.add_child(road_full)
+	temple_holder.add_child(road_full)
 	var gold_inlays: MeshInstance3D = _make_mesh(_seg_gold_inlays, mat_gold_inlay, Vector3.ZERO)
-	root.add_child(gold_inlays)
+	temple_holder.add_child(gold_inlays)
 
-	root.add_child(_make_mesh(_seg_moss_both, mat_moss_stone, Vector3.ZERO))
-	root.add_child(_make_mesh(_seg_banks_both, mat_jungle_bank, Vector3.ZERO))
+	temple_holder.add_child(_make_mesh(_seg_moss_both, mat_moss_stone, Vector3.ZERO))
+	temple_holder.add_child(_make_mesh(_seg_banks_both, mat_jungle_bank, Vector3.ZERO))
 
 	if seg_index % 2 == 0:
-		root.add_child(_make_mesh(_seg_carved_even, mat_carved_trim, Vector3.ZERO))
-		root.add_child(_make_mesh(_seg_dark_even, mat_dark_stone, Vector3.ZERO))
-		root.add_child(_make_mesh(_seg_flames_even, mat_flame, Vector3.ZERO))
+		temple_holder.add_child(_make_mesh(_seg_carved_even, mat_carved_trim, Vector3.ZERO))
+		temple_holder.add_child(_make_mesh(_seg_dark_even, mat_dark_stone, Vector3.ZERO))
+		temple_holder.add_child(_make_mesh(_seg_flames_even, mat_flame, Vector3.ZERO))
 	else:
-		root.add_child(_make_mesh(_seg_carved_odd, mat_carved_trim, Vector3.ZERO))
+		temple_holder.add_child(_make_mesh(_seg_carved_odd, mat_carved_trim, Vector3.ZERO))
 
 	var holder := Node3D.new()
-	root.add_child(holder)
+	temple_holder.add_child(holder)
 	segment_scenery_holders.append(holder)
+
+	var ice_holder := Node3D.new()
+	ice_holder.visible = false
+	root.add_child(ice_holder)
+	_ice_seg_holders.append(ice_holder)
+
 	_seg_data.append({
 		"root": root,
 		"road_full": road_full,
@@ -1408,6 +1494,7 @@ func _setup_temple_gates() -> void:
 
 	for i: int in range(GATE_COUNT):
 		var gate_holder := Node3D.new()
+		var temple_gate := Node3D.new()
 		if packed_gate != null:
 			var inst: Node = packed_gate.instantiate()
 			if inst is Node3D:
@@ -1431,14 +1518,22 @@ func _setup_temple_gates() -> void:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 						m.visibility_range_end = 105.0
 					align_pivot.add_child(root3d)
-					gate_holder.add_child(align_pivot)
+					temple_gate.add_child(align_pivot)
 				else:
 					root3d.queue_free()
-					_build_fallback_gate(gate_holder)
+					_build_fallback_gate(temple_gate)
 			else:
-				_build_fallback_gate(gate_holder)
+				_build_fallback_gate(temple_gate)
 		else:
-			_build_fallback_gate(gate_holder)
+			_build_fallback_gate(temple_gate)
+
+		gate_holder.add_child(temple_gate)
+		_gate_temple_nodes.append(temple_gate)
+
+		var ice_gate := Node3D.new()
+		ice_gate.visible = false
+		gate_holder.add_child(ice_gate)
+		_gate_ice_nodes.append(ice_gate)
 
 		gate_holder.position = Vector3(0.0, 0.0, -44.0 - float(i) * GATE_SPACING)
 		add_child(gate_holder)
@@ -1720,6 +1815,269 @@ func _animate_active_crystals(t: float) -> void:
 						skel.set_bone_pose_rotation(bi, (rest_q * q_delta).normalized())
 
 # ---------------------------------------------------------------------------
+# 10B. ICE KINGDOM WORLD BUILDERS (Ice Path, Ice Gates, Trees, Crystals & Dragons)
+# ---------------------------------------------------------------------------
+func _extract_raw_meshes(model_path: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if model_path == "" or not ResourceLoader.exists(model_path):
+		return result
+	var res: Resource = load(model_path)
+	if not (res is PackedScene):
+		return result
+	var inst: Node = (res as PackedScene).instantiate()
+	if not (inst is Node3D):
+		return result
+	var root3d: Node3D = inst as Node3D
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(root3d, meshes)
+	for m: MeshInstance3D in meshes:
+		if m.mesh == null:
+			continue
+		_optimize_mesh_materials_mobile(m, false)
+		var override_mat: Material = m.material_override
+		if override_mat == null and m.mesh.get_surface_count() == 1:
+			override_mat = m.get_surface_override_material(0)
+		result.append({
+			"mesh": m.mesh,
+			"mat": override_mat,
+			"local_xf": _compute_relative_transform(m, root3d)
+		})
+	root3d.queue_free()
+	return result
+
+func _setup_ice_world_segments_and_gates() -> void:
+	var ice_path_meshes: Array[Dictionary] = _extract_raw_meshes("res://assets/ice_world/ice_path_3d_model.glb")
+	var pine_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_pine_tree_3d_model.glb", 10.2, false, false)
+	var ice_tree_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_ice_tree_3d_model.glb", 8.6, false, false)
+
+	for si: int in range(_ice_seg_holders.size()):
+		var ih: Node3D = _ice_seg_holders[si]
+		# Snowy terrain banks + frozen lane lines + solid ice sub-deck
+		ih.add_child(_make_mesh(_seg_banks_both, mat_snow_bank, Vector3.ZERO))
+		ih.add_child(_make_mesh(_seg_gold_inlays, mat_ice_lane, Vector3(0.0, 0.008, 0.0)))
+		var sub_deck := _make_mesh(mesh_road, mat_ice_base, Vector3(0.0, -0.44, 0.0))
+		ih.add_child(sub_deck)
+
+		# Two tiled real 3D Ice Path chunks per 24m segment (pitched -38 deg flat at Y=0.0)
+		if not ice_path_meshes.is_empty():
+			for z_off: float in [-6.0, 6.0]:
+				var scale_node := Node3D.new()
+				scale_node.position = Vector3(0.0, -0.02, z_off)
+				scale_node.scale = Vector3(28.8, 9.5, 9.55)
+				var pitch_node := Node3D.new()
+				pitch_node.rotation_degrees.x = -38.0
+				pitch_node.position = Vector3(0.0, -0.320, 0.246)
+				_attach_mesh_entries(pitch_node, ice_path_meshes, 115.0)
+				scale_node.add_child(pitch_node)
+				ih.add_child(scale_node)
+		else:
+			ih.add_child(_make_mesh(mesh_road, mat_ice_base, Vector3(0.0, -0.40, 0.0)))
+
+		# Roadside Snowy Pine Trees (both sides on every segment for rich arctic forest feel)
+		if not pine_meshes.is_empty():
+			for side: float in [-1.0, 1.0]:
+				var pine_root := Node3D.new()
+				var p_sc: float = _rng.randf_range(0.84, 1.14)
+				pine_root.position = Vector3(side * _rng.randf_range(7.8, 10.6), -0.30, _rng.randf_range(-7.5, 7.5))
+				pine_root.scale = Vector3(p_sc, p_sc, p_sc)
+				pine_root.rotation.y = _rng.randf_range(0.0, TAU)
+				_attach_mesh_entries(pine_root, pine_meshes, _scenery_vis_range)
+				ih.add_child(pine_root)
+
+		# Alternating Snowy Ice Bonsai Trees
+		if not ice_tree_meshes.is_empty() and (si % 2 == 0):
+			for side: float in [-1.0, 1.0]:
+				var it_root := Node3D.new()
+				var i_sc: float = _rng.randf_range(0.86, 1.10)
+				it_root.position = Vector3(side * _rng.randf_range(10.8, 13.4), -0.32, _rng.randf_range(-5.5, 5.5))
+				it_root.scale = Vector3(i_sc, i_sc, i_sc)
+				it_root.rotation.y = _rng.randf_range(0.0, TAU)
+				_attach_mesh_entries(it_root, ice_tree_meshes, _scenery_vis_range)
+				ih.add_child(it_root)
+
+	# Giant 20.5m Overhead Ice Arch Gates
+	var arch_gate_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_arch_3d_model.glb", 13.2, false, false)
+	for gi: int in range(_gate_ice_nodes.size()):
+		var igate: Node3D = _gate_ice_nodes[gi]
+		if not arch_gate_meshes.is_empty():
+			var sz: Vector3 = arch_gate_meshes[0]["aabb_size"]
+			var fit_w: float = clampf(GATE_TARGET_WIDTH / maxf(sz.x, 0.25), 0.70, 1.35)
+			var gholder := Node3D.new()
+			gholder.scale = Vector3(fit_w, fit_w, fit_w)
+			gholder.position = Vector3(0.0, -0.20, 0.0)
+			_attach_mesh_entries(gholder, arch_gate_meshes, 108.0)
+			igate.add_child(gholder)
+		else:
+			_build_fallback_gate(igate)
+
+func _setup_ice_world_obstacles_and_dragons() -> void:
+	var arch_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_arch_3d_model.glb", 2.85, false, false)
+	for i: int in range(ICE_ARCH_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		var visual := Node3D.new()
+		visual.add_child(_make_mesh(mesh_slide_warn_bar, mat_slide_warn, Vector3(0.0, 0.025, 0.0)))
+		if not arch_obs_meshes.is_empty():
+			var sz: Vector3 = arch_obs_meshes[0]["aabb_size"]
+			var wfix: float = clampf(2.50 / maxf(sz.x, 0.25), 0.65, 1.25)
+			var hld := Node3D.new()
+			hld.scale = Vector3(wfix, 1.0, wfix)
+			hld.position = Vector3(0.0, -0.04, 0.0)
+			_attach_mesh_entries(hld, arch_obs_meshes, 78.0)
+			visual.add_child(hld)
+		else:
+			visual.add_child(_make_mesh(mesh_arch_beam, mat_ice_base, Vector3(0.0, 1.88, 0.0)))
+		root.add_child(visual)
+		add_child(root)
+		_ice_arch_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
+
+	var hurdle_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_ice_tree_3d_model.glb", 1.52, false, false)
+	for i: int in range(ICE_HURDLE_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		var visual := Node3D.new()
+		if not hurdle_meshes.is_empty():
+			var sz: Vector3 = hurdle_meshes[0]["aabb_size"]
+			var wfix: float = clampf(2.25 / maxf(sz.x, 0.25), 0.70, 1.40)
+			var hld := Node3D.new()
+			hld.scale = Vector3(wfix, 0.92, 0.85)
+			hld.position = Vector3(0.0, -0.04, 0.0)
+			_attach_mesh_entries(hld, hurdle_meshes, 78.0)
+			visual.add_child(hld)
+		else:
+			visual.add_child(_make_mesh(mesh_hurdle_body, mat_ice_base, Vector3(0.0, 0.40, 0.0)))
+		root.add_child(visual)
+		add_child(root)
+		_ice_hurdle_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
+
+	var crystal_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_crystal_formation_3d_model.glb", 2.65, false, false)
+	for i: int in range(ICE_CRYSTAL_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		var pivot := Node3D.new()
+		if not crystal_meshes.is_empty():
+			var sz: Vector3 = crystal_meshes[0]["aabb_size"]
+			var wfix: float = clampf(2.15 / maxf(maxf(sz.x, sz.z), 0.25), 0.65, 1.15)
+			var hld := Node3D.new()
+			hld.scale = Vector3(wfix, 1.0, wfix)
+			_attach_mesh_entries(hld, crystal_meshes, 78.0)
+			pivot.add_child(hld)
+		else:
+			_build_fallback_pink_crystal(pivot)
+		pivot.add_child(_make_mesh(mesh_crystal_ring, mat_ice_dragon_ring, Vector3(0.0, 0.04, 0.0)))
+		root.add_child(pivot)
+		add_child(root)
+		_ice_crystal_pool.append({"node": root, "pivot": pivot, "phase": float(i) * 1.5, "active": false, "warned": false})
+
+	# Giant roadside Ice Crystal formations on alternating snowy segments (1, 3, 4)
+	var big_crystal_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_crystal_formation_3d_model.glb", 5.8, false, false)
+	if not big_crystal_meshes.is_empty():
+		for si: int in [1, 3, 4]:
+			if si < _ice_seg_holders.size():
+				var ih: Node3D = _ice_seg_holders[si]
+				for side: float in [-1.0, 1.0]:
+					var cr := Node3D.new()
+					cr.position = Vector3(side * _rng.randf_range(7.2, 9.6), -0.24, _rng.randf_range(-6.0, 6.0))
+					var csc: float = _rng.randf_range(0.85, 1.15)
+					cr.scale = Vector3(csc, csc, csc)
+					cr.rotation.y = _rng.randf_range(0.0, TAU)
+					_attach_mesh_entries(cr, big_crystal_meshes, _scenery_vis_range)
+					ih.add_child(cr)
+
+	var pine_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_pine_tree_3d_model.glb", 3.45, false, false)
+	for i: int in range(ICE_PINE_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		var visual := Node3D.new()
+		if not pine_obs_meshes.is_empty():
+			var sz: Vector3 = pine_obs_meshes[0]["aabb_size"]
+			var wfix: float = clampf(2.15 / maxf(maxf(sz.x, sz.z), 0.25), 0.65, 1.15)
+			var hld := Node3D.new()
+			hld.scale = Vector3(wfix, 1.0, wfix)
+			hld.position = Vector3(0.0, -0.05, 0.0)
+			_attach_mesh_entries(hld, pine_obs_meshes, 78.0)
+			visual.add_child(hld)
+		else:
+			visual.add_child(_make_mesh(mesh_monolith_body, mat_ice_base, Vector3(0.0, 1.05, 0.0)))
+		root.add_child(visual)
+		add_child(root)
+		_ice_pine_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
+
+	# Hovering / Charging Ice Dragon Boss Obstacles + Grand Ice Dragon Landmarks!
+	var dragon_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 2.10, false, false)
+	for i: int in range(ICE_DRAGON_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+		var pivot := Node3D.new()
+		pivot.position = Vector3(0.0, 0.42, 0.0)
+		if not dragon_obs_meshes.is_empty():
+			var sz: Vector3 = dragon_obs_meshes[0]["aabb_size"]
+			var wfix: float = clampf(2.60 / maxf(sz.x, 0.25), 0.70, 1.25)
+			var hld := Node3D.new()
+			hld.scale = Vector3(wfix, wfix, wfix)
+			_attach_mesh_entries(hld, dragon_obs_meshes, 82.0)
+			pivot.add_child(hld)
+		else:
+			_build_fallback_goblin(pivot)
+		root.add_child(pivot)
+		root.add_child(_make_mesh(mesh_crystal_ring, mat_ice_dragon_ring, Vector3(0.0, 0.04, 0.0)))
+		add_child(root)
+		_ice_dragon_pool.append({"node": root, "pivot": pivot, "phase": float(i) * 1.8, "active": false, "warned": false})
+
+	var big_dragon_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 6.8, false, false)
+	if not big_dragon_meshes.is_empty():
+		var placements: Array[Array] = [[1, -1.0], [3, 1.0]]
+		for pl: Array in placements:
+			var seg_idx: int = int(pl[0])
+			var side: float = float(pl[1])
+			if seg_idx < 0 or seg_idx >= _ice_seg_holders.size():
+				continue
+			var ih: Node3D = _ice_seg_holders[seg_idx]
+			var shrine := Node3D.new()
+			shrine.position = Vector3(side * 10.2, 0.45, -2.0)
+			shrine.rotation_degrees.y = 36.0 if side < 0.0 else -36.0
+			shrine.add_child(_make_mesh(mesh_mandir_plinth, mat_ice_base, Vector3(0.0, -0.45, 0.0)))
+			var dr_piv := Node3D.new()
+			_attach_mesh_entries(dr_piv, big_dragon_meshes, maxf(_scenery_vis_range, 96.0))
+			shrine.add_child(dr_piv)
+			ih.add_child(shrine)
+			_ice_guardian_dragons.append({"pivot": dr_piv, "phase": float(seg_idx) * 1.4})
+
+func _animate_ice_world(t: float) -> void:
+	for entry: Dictionary in _ice_dragon_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		if not is_instance_valid(n) or n.position.z < -56.0 or n.position.z > 8.0:
+			continue
+		var ph: float = float(entry["phase"])
+		var pivot: Node3D = entry["pivot"]
+		pivot.position.y = 0.42 + sin(t * 4.8 + ph) * 0.24
+		pivot.rotation.z = sin(t * 5.2 + ph) * 0.14
+		pivot.rotation.x = 0.12 + cos(t * 3.8 + ph) * 0.06
+	for entry: Dictionary in _ice_crystal_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		if not is_instance_valid(n) or n.position.z < -48.0 or n.position.z > 6.0:
+			continue
+		var ph: float = float(entry["phase"])
+		var pivot: Node3D = entry["pivot"]
+		var pulse: float = 1.0 + sin(t * 3.2 + ph) * 0.04
+		pivot.scale = Vector3(pulse, 1.0 + sin(t * 2.5 + ph) * 0.05, pulse)
+	for g: Dictionary in _ice_guardian_dragons:
+		var piv: Node3D = g["pivot"]
+		if is_instance_valid(piv):
+			var ph: float = float(g["phase"])
+			piv.position.y = sin(t * 2.2 + ph) * 0.28
+			piv.rotation.z = sin(t * 1.7 + ph) * 0.05
+
+# ---------------------------------------------------------------------------
 # 11. TRACK RESET, CLEAR ON REVIVE, POOLED ACTIVATION & COLLISIONS
 # ---------------------------------------------------------------------------
 func _deactivate_pool(pool: Array[Dictionary]) -> void:
@@ -1731,7 +2089,10 @@ func _deactivate_pool(pool: Array[Dictionary]) -> void:
 			n.position = Vector3(0.0, -40.0, 40.0)
 
 func clear_obstacles_near_player() -> void:
-	for pool: Array[Dictionary] in [_hurdle_pool, _arch_pool, _torii_pool, _crystal_pool, _ancient_obs_pool, _goblin_pool]:
+	for pool: Array[Dictionary] in [
+		_hurdle_pool, _arch_pool, _torii_pool, _crystal_pool, _ancient_obs_pool, _goblin_pool,
+		_ice_hurdle_pool, _ice_arch_pool, _ice_crystal_pool, _ice_pine_pool, _ice_dragon_pool
+	]:
 		for entry: Dictionary in pool:
 			if bool(entry["active"]):
 				var n: Node3D = entry["node"]
@@ -1758,6 +2119,11 @@ func reset_track() -> void:
 	_deactivate_pool(_crystal_pool)
 	_deactivate_pool(_ancient_obs_pool)
 	_deactivate_pool(_goblin_pool)
+	_deactivate_pool(_ice_hurdle_pool)
+	_deactivate_pool(_ice_arch_pool)
+	_deactivate_pool(_ice_crystal_pool)
+	_deactivate_pool(_ice_pine_pool)
+	_deactivate_pool(_ice_dragon_pool)
 	_deactivate_pool(_shield_pool)
 	_deactivate_pool(_magnet_pool)
 	_deactivate_pool(_boost_pool)
@@ -1853,11 +2219,26 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 
 	_configure_segment_layout(seg_idx, SEG_MODE_NORMAL, 0)
 
-	# --- STANDARD 3-LANE TEMPLE ROAD ---
+	# --- STANDARD 3-LANE ROAD (Temple/Jungle/Sky vs. Ice Kingdom!) ---
 	var blocked_lane: int = _rng.randi_range(-1, 1)
 	var is_jumpable: bool = false
 
-	if _spawned_index >= 5 and (_spawned_index % 8 == 5):
+	if active_mode == 3:
+		var roll_ice: float = _rng.randf()
+		if roll_ice < 0.22 and _try_activate_pool(_ice_arch_pool, blocked_lane, z_center):
+			is_jumpable = false
+		elif roll_ice < 0.44 and _try_activate_pool(_ice_hurdle_pool, blocked_lane, z_center):
+			is_jumpable = true
+		elif roll_ice < 0.66 and _try_activate_pool(_ice_crystal_pool, blocked_lane, z_center):
+			is_jumpable = false
+		elif roll_ice < 0.82 and _try_activate_pool(_ice_pine_pool, blocked_lane, z_center):
+			is_jumpable = false
+		elif _try_activate_pool(_ice_dragon_pool, blocked_lane, z_center - 4.0):
+			is_jumpable = false
+		else:
+			_try_activate_pool(_ice_crystal_pool, blocked_lane, z_center)
+			is_jumpable = false
+	elif _spawned_index >= 5 and (_spawned_index % 8 == 5):
 		if _try_activate_upright_ancient_tree(blocked_lane, z_center):
 			is_jumpable = false
 		else:
@@ -1904,10 +2285,16 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 		while other_lane == blocked_lane:
 			other_lane = _rng.randi_range(-1, 1)
 		if other_lane != powerup_lane:
-			if _rng.randf() < 0.5:
-				_try_activate_pool(_hurdle_pool, other_lane, z_center - 10.5)
+			if active_mode == 3:
+				if _rng.randf() < 0.5:
+					_try_activate_pool(_ice_hurdle_pool, other_lane, z_center - 10.5)
+				else:
+					_try_activate_pool(_ice_arch_pool, other_lane, z_center - 10.5)
 			else:
-				_try_activate_pool(_arch_pool, other_lane, z_center - 10.5)
+				if _rng.randf() < 0.5:
+					_try_activate_pool(_hurdle_pool, other_lane, z_center - 10.5)
+				else:
+					_try_activate_pool(_arch_pool, other_lane, z_center - 10.5)
 
 	# 4 Spinning 3D Stylized Coins in a crisp clean line
 	var coin_lane: int = blocked_lane
@@ -2116,6 +2503,113 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			entry["active"] = false
 			n.visible = false
 		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.85 and py < 2.10:
+			if smash_through:
+				entry["active"] = false
+				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
+
+	# 9B. Ice Kingdom Obstacles (Ice Hurdle, Ice Arch, Ice Crystals, Snowy Pine & Swooping Ice Dragon!)
+	for entry: Dictionary in _ice_hurdle_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("jump", "↑ ICE HURDLE — SWIPE UP TO JUMP!", Color(0.42, 0.92, 1.0))
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(oz) < 0.56 and absf(n.position.x - px) < 0.90 and py < 0.78:
+			if smash_through:
+				entry["active"] = false
+				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
+
+	for entry: Dictionary in _ice_arch_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("slide", "↓ ICE ARCH — SWIPE DOWN TO SLIDE!", Color(0.24, 0.96, 1.0))
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(oz) < 0.58 and absf(n.position.x - px) < 1.02 and (not player_sliding) and py < 1.80:
+			if smash_through:
+				entry["active"] = false
+				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
+
+	for entry: Dictionary in _ice_crystal_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("swipe", "← → ICE CRYSTALS — SWIPE LEFT OR RIGHT!", Color(0.56, 0.88, 1.0))
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.88 and py < 2.15:
+			if smash_through:
+				entry["active"] = false
+				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
+
+	for entry: Dictionary in _ice_pine_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz
+		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("swipe", "← → SNOWY PINE — SWIPE LEFT OR RIGHT!", Color(0.76, 0.96, 1.0))
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.90 and py < 2.35:
+			if smash_through:
+				entry["active"] = false
+				n.visible = false
+				if not boost_active:
+					hit_detected = true
+			elif not hit_detected:
+				hit_detected = true
+
+	var dragon_mult: float = 1.15 if difficulty_mode == 0 else (1.25 if difficulty_mode == 1 else 1.36)
+	for entry: Dictionary in _ice_dragon_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		n.position.z += dz * dragon_mult
+		var oz: float = n.position.z
+		if not bool(entry.get("warned", false)) and oz > -28.0 and oz < -10.0:
+			entry["warned"] = true
+			hazard_warning.emit("swipe", "❄ ICE DRAGON — SWIPE LEFT OR RIGHT!", Color(0.32, 0.82, 1.0))
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		elif absf(oz) < 0.68 and absf(n.position.x - px) < 0.94 and py < 2.25:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false

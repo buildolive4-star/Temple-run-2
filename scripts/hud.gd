@@ -626,32 +626,33 @@ func _build_mode_select_page(parent: Control) -> void:
 
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.offset_left = -322
-	panel.offset_right = 322
-	panel.offset_top = -384
-	panel.offset_bottom = 424
-	panel.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.90), Color(1.0, 0.80, 0.22, 0.85), 26, 2, 18, true))
+	panel.offset_left = -326
+	panel.offset_right = 326
+	panel.offset_top = -432
+	panel.offset_bottom = 442
+	panel.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.92), Color(0.42, 0.86, 1.0, 0.88), 26, 2, 16, true))
 	page_mode_select.add_child(panel)
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
 
-	box.add_child(_make_label("SELECT ADVENTURE MODE", 30, Color(1.0, 0.86, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
-	box.add_child(_make_label("Choose World & Difficulty (Easy / Medium / Hard)", 15, Color(0.84, 0.92, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_make_label("SELECT ADVENTURE MODE", 28, Color(1.0, 0.86, 0.24), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_make_label("Choose World & Difficulty (Easy / Medium / Hard)", 14, Color(0.84, 0.92, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
 
 	var modes: Array[Dictionary] = [
-		{"id": 0, "title": "★  TEMPLE RUN", "desc": "Golden Sunrise • Sacred Mandirs • Ancient Temple Gates", "bg": Color(0.30, 0.20, 0.05, 0.95), "border": Color(1.0, 0.82, 0.22)},
-		{"id": 1, "title": "♦  JUNGLE RUN", "desc": "Lush Emerald Forest • Ancient Trees & Wild Bamboo", "bg": Color(0.06, 0.28, 0.14, 0.95), "border": Color(0.28, 0.96, 0.46)},
-		{"id": 2, "title": "⚡  SKY RUN", "desc": "Radiant Celestial Horizon • Bright Azure Temple Path", "bg": Color(0.06, 0.22, 0.40, 0.95), "border": Color(0.34, 0.86, 1.0)}
+		{"id": 0, "title": "★  TEMPLE RUN", "desc": "Golden Sunrise • Sacred Mandirs • Demon Gates", "bg": Color(0.30, 0.20, 0.05, 0.95), "border": Color(1.0, 0.82, 0.22)},
+		{"id": 1, "title": "♦  JUNGLE RUN", "desc": "Lush Emerald Forest • Ancient Trees & Bamboo", "bg": Color(0.06, 0.28, 0.14, 0.95), "border": Color(0.28, 0.96, 0.46)},
+		{"id": 2, "title": "⚡  SKY RUN", "desc": "Radiant Celestial Horizon • Bright Azure Path", "bg": Color(0.06, 0.22, 0.40, 0.95), "border": Color(0.34, 0.86, 1.0)},
+		{"id": 3, "title": "❄  ICE KINGDOM  [NEW]", "desc": "Snowy Peaks • Ice Bridge, Crystals & Ice Dragons", "bg": Color(0.08, 0.28, 0.56, 0.96), "border": Color(0.46, 0.94, 1.0)}
 	]
 	_mode_cards.clear()
 	for m: Dictionary in modes:
 		var mid: int = int(m["id"])
 		var card_btn := Button.new()
 		card_btn.text = "%s\n%s" % [String(m["title"]), String(m["desc"])]
-		card_btn.custom_minimum_size = Vector2(0, 114)
-		_style_button(card_btn, m["bg"], m["border"], Color.WHITE, 19, 18)
+		card_btn.custom_minimum_size = Vector2(0, 86)
+		_style_button(card_btn, m["bg"], m["border"], Color.WHITE, 18, 16)
 		card_btn.pressed.connect(func() -> void:
 			AudioManager.play_click()
 			_selected_mode_id = mid
@@ -660,7 +661,7 @@ func _build_mode_select_page(parent: Control) -> void:
 		box.add_child(card_btn)
 		_mode_cards.append(card_btn)
 
-	box.add_child(_make_label("DIFFICULTY LEVEL", 16, Color(1.0, 0.90, 0.48), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_make_label("DIFFICULTY LEVEL", 15, Color(1.0, 0.90, 0.48), HORIZONTAL_ALIGNMENT_CENTER))
 	var md_row := HBoxContainer.new()
 	md_row.add_theme_constant_override("separation", 10)
 	box.add_child(md_row)
@@ -670,7 +671,7 @@ func _build_mode_select_page(parent: Control) -> void:
 		var mdb := Button.new()
 		mdb.text = md_labels[di]
 		mdb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		mdb.custom_minimum_size = Vector2(0, 58)
+		mdb.custom_minimum_size = Vector2(0, 54)
 		var d_idx: int = di
 		mdb.pressed.connect(func() -> void:
 			AudioManager.play_click()
@@ -683,8 +684,8 @@ func _build_mode_select_page(parent: Control) -> void:
 
 	var play_mode_btn := Button.new()
 	play_mode_btn.text = "▶  START TOUR & PLAY"
-	play_mode_btn.custom_minimum_size = Vector2(0, 72)
-	_style_button(play_mode_btn, Color(0.12, 0.74, 0.26), Color(0.64, 1.0, 0.56), Color.WHITE, 24, 20)
+	play_mode_btn.custom_minimum_size = Vector2(0, 66)
+	_style_button(play_mode_btn, Color(0.12, 0.74, 0.26), Color(0.64, 1.0, 0.56), Color.WHITE, 23, 18)
 	play_mode_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		mode_selected_play.emit(_selected_mode_id)
@@ -695,15 +696,16 @@ func _refresh_mode_cards() -> void:
 	var colors: Array[Array] = [
 		[Color(0.30, 0.20, 0.05, 0.95), Color(1.0, 0.82, 0.22)],
 		[Color(0.06, 0.28, 0.14, 0.95), Color(0.28, 0.96, 0.46)],
-		[Color(0.06, 0.22, 0.40, 0.95), Color(0.34, 0.86, 1.0)]
+		[Color(0.06, 0.22, 0.40, 0.95), Color(0.34, 0.86, 1.0)],
+		[Color(0.08, 0.28, 0.56, 0.96), Color(0.46, 0.94, 1.0)]
 	]
 	for i: int in range(_mode_cards.size()):
 		var bg: Color = colors[i][0]
 		var bd: Color = colors[i][1]
 		if i == _selected_mode_id:
-			_style_button(_mode_cards[i], bg.lightened(0.14), Color(1.0, 0.94, 0.44), Color(1.0, 0.98, 0.82), 21, 20)
+			_style_button(_mode_cards[i], bg.lightened(0.14), Color(1.0, 0.94, 0.44), Color(1.0, 0.98, 0.82), 19, 16)
 		else:
-			_style_button(_mode_cards[i], bg.darkened(0.20), bd.darkened(0.25), Color(0.84, 0.90, 0.96), 19, 20)
+			_style_button(_mode_cards[i], bg.darkened(0.20), bd.darkened(0.25), Color(0.84, 0.90, 0.96), 17, 16)
 
 # ---------------------------------------------------------------------------
 # 5. 3D CHARACTER SELECTION SCREEN (Explorer & Soldier ONLY — No Fox Hero!)
@@ -1938,9 +1940,10 @@ func show_settings() -> void:
 
 func show_intro(mode_id: int) -> void:
 	_hide_all_pages()
-	var mnames: Array[String] = ["TEMPLE RUN TOUR", "JUNGLE RUN TOUR", "SKY RUN TOUR"]
-	intro_title_label.text = mnames[clampi(mode_id, 0, 2)]
-	intro_sub_label.text = "Golden Sunrise • Sacred Mandirs & Ancient Forest"
+	var mnames: Array[String] = ["TEMPLE RUN TOUR", "JUNGLE RUN TOUR", "SKY RUN TOUR", "ICE KINGDOM TOUR"]
+	var clean_id: int = clampi(mode_id, 0, 3)
+	intro_title_label.text = mnames[clean_id]
+	intro_sub_label.text = "Snowy Mountain Peaks • Crystal Sky & Frozen Bridge" if clean_id == 3 else "Golden Sunrise • Sacred Mandirs & Ancient Forest"
 	page_intro.visible = true
 
 func update_intro_caption(title: String, subtitle: String) -> void:

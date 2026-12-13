@@ -213,13 +213,38 @@ def bake_blob_shadow(sz: int = 64) -> None:
     write_png_rgba(OUT_DIR / "blob_shadow.png", sz, sz, pixels)
 
 
+def bake_snow_ground(sz: int = 256) -> None:
+    pixels = bytearray(sz * sz * 4)
+    for y in range(sz):
+        for x in range(sz):
+            g1 = hash2(x >> 4, y >> 4)
+            g2 = hash2(x >> 2, y >> 2)
+            g3 = hash2(x >> 1, y >> 1)
+            drift = 0.5 + 0.5 * math.sin((x * 0.049) + math.cos(y * 0.049) * 1.4)
+            patch = g1 * 0.45 + g2 * 0.25 + drift * 0.25 + g3 * 0.05
+            r = 0.74 + (0.96 - 0.74) * patch
+            g = 0.87 + (0.98 - 0.87) * patch
+            b = 0.96 + (1.00 - 0.96) * patch
+            if g1 < 0.22 and g2 < 0.45:
+                r *= 0.84
+                g *= 0.90
+                b *= 0.97
+            p = (y * sz + x) * 4
+            pixels[p] = clamp_byte(r)
+            pixels[p + 1] = clamp_byte(g)
+            pixels[p + 2] = clamp_byte(b)
+            pixels[p + 3] = 255
+    write_png_rgba(OUT_DIR / "snow_ground_albedo.png", sz, sz, pixels)
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     bake_temple_stone(512)
     bake_carved_trim(256)
     bake_jungle_ground(256)
+    bake_snow_ground(256)
     bake_blob_shadow(64)
-    print(f"[BakeTextures] Baked 5 HD PNG textures into {OUT_DIR}")
+    print(f"[BakeTextures] Baked 6 HD PNG textures into {OUT_DIR}")
 
 
 if __name__ == "__main__":

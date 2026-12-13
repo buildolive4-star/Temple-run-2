@@ -245,7 +245,19 @@ def get_optimization_plan(name_lower: str, info: dict):
     if "deities" in name_lower or "hindu" in name_lower or "mandir" in name_lower:
         return {"target_tris": 2200, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
 
-    # 10. Static Background Scenery: ultra-light 60 FPS budgets!
+    # 10. Ice Kingdom 3D Models: ultra-clean 60 FPS mobile budgets!
+    if "ice_path" in name_lower:
+        return {"target_tris": 1800, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
+    if "ice_arch" in name_lower:
+        return {"target_tris": 2400, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
+    if "ice_crystal" in name_lower:
+        return {"target_tris": 1600, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
+    if "ice_dragon" in name_lower:
+        return {"target_tris": 3200, "max_tex": 512, "keep_rig": info["skins"] > 0 or info["anims"] > 0, "alpha_clip": False, "join": True, "jpeg": True}
+    if "snowy_pine" in name_lower or "snowy_ice_tree" in name_lower:
+        return {"target_tris": 1350, "max_tex": 512, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
+
+    # 11. Static Background Scenery: ultra-light 60 FPS budgets!
     if "rock" in name_lower:
         return {"target_tris": 600, "max_tex": 256, "keep_rig": False, "alpha_clip": False, "join": True, "jpeg": True}
     if "bamboo" in name_lower or "bambusa" in name_lower:
@@ -260,7 +272,11 @@ def get_optimization_plan(name_lower: str, info: dict):
 
 def main() -> None:
     jobs = []
-    for f in sorted(ROOT.glob("*.glb")):
+    glb_files = sorted(ROOT.glob("*.glb"))
+    ice_dir = ROOT / "assets" / "ice_world"
+    if ice_dir.exists():
+        glb_files.extend(sorted(ice_dir.glob("*.glb")))
+    for f in glb_files:
         info = inspect_glb(f)
         if not info:
             continue
