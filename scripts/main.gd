@@ -4,6 +4,7 @@ const PlayerScript: GDScript = preload("res://scripts/player.gd")
 const ChaserScript: GDScript = preload("res://scripts/chaser.gd")
 const TrackSpawnerScript: GDScript = preload("res://scripts/track_spawner.gd")
 const HudScript: GDScript = preload("res://scripts/hud.gd")
+const DragonShowcaseScript: GDScript = preload("res://scripts/dragon_showcase.gd")
 
 enum GamePage {
 	WELCOME,
@@ -25,6 +26,7 @@ enum GamePage {
 
 var player: CharacterBody3D
 var chaser: Node3D
+var dragon_showcase: Node3D
 var spawner: Node3D
 var camera: Camera3D
 var world_env: WorldEnvironment
@@ -358,6 +360,14 @@ func _setup_world_nodes() -> void:
 	chaser.set_script(ChaserScript)
 	add_child(chaser)
 
+	dragon_showcase = Node3D.new()
+	dragon_showcase.set_script(DragonShowcaseScript)
+	dragon_showcase.position = Vector3(-1.45, 0.25, -0.55)
+	dragon_showcase.rotation_degrees.y = 14.0
+	dragon_showcase.visible = false
+	add_child(dragon_showcase)
+	dragon_showcase.connect("animations_ready", _on_dragon_animations_ready)
+
 func _setup_hud() -> void:
 	hud = CanvasLayer.new()
 	hud.set_script(HudScript)
@@ -377,6 +387,9 @@ func _setup_hud() -> void:
 	hud.back_to_home_pressed.connect(_open_home_page)
 	hud.character_selected.connect(_on_character_selected)
 	hud.character_animation_pressed.connect(_on_character_animation_pressed)
+	hud.dragon_animation_pressed.connect(_on_dragon_animation_pressed)
+	hud.dragon_fire_mode_pressed.connect(_on_dragon_fire_mode_pressed)
+	hud.dragon_pause_toggled.connect(_on_dragon_pause_toggled)
 	hud.upgrade_hero_pressed.connect(_on_upgrade_hero_pressed)
 	hud.shop_buy_item.connect(_on_shop_buy_item)
 	hud.claim_daily_reward.connect(_on_claim_daily_reward)
@@ -393,6 +406,7 @@ func _setup_hud() -> void:
 
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
 	hud.call("configure_character_animations", player.call("get_available_animations"), String(player.call("get_current_showcase_animation")))
+	_sync_dragon_hud()
 	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
 	hud.call("set_world_ready", false, 0, _world_ready_text)
 	PerformanceManager.telemetry_updated.connect(_on_telemetry_updated)
@@ -423,9 +437,39 @@ func _on_character_animation_pressed(anim_name: String) -> void:
 	if is_instance_valid(player):
 		player.call("play_showcase_animation", anim_name)
 
+func _sync_dragon_hud() -> void:
+	if is_instance_valid(hud) and is_instance_valid(dragon_showcase):
+		hud.call(
+			"configure_dragon_animations",
+			dragon_showcase.call("get_animations"),
+			String(dragon_showcase.call("get_active_animation")),
+			String(dragon_showcase.call("get_fire_mode")),
+			bool(dragon_showcase.call("get_is_paused"))
+		)
+
+func _on_dragon_animations_ready(_anims: Array[Dictionary], _active_anim: String) -> void:
+	_sync_dragon_hud()
+
+func _on_dragon_animation_pressed(anim_name: String) -> void:
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("play_animation", anim_name)
+		_sync_dragon_hud()
+
+func _on_dragon_fire_mode_pressed(mode: String) -> void:
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_fire_mode", mode)
+		_sync_dragon_hud()
+
+func _on_dragon_pause_toggled() -> void:
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("toggle_pause")
+		_sync_dragon_hud()
+
 func _on_get_started_pressed() -> void:
 	current_page = GamePage.LOADING
 	_loading_min_timer = 0.0
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	hud.call("show_loading", _world_pct, _world_ready_text)
 
 func _is_valid_hero_id(cid: String) -> bool:
@@ -454,6 +498,8 @@ func _open_welcome_page() -> void:
 	is_game_over = false
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	if is_instance_valid(spawner):
 		spawner.call("set_animations_active", false)
 	player.call("reset_player")
@@ -475,6 +521,11 @@ func _open_home_page() -> void:
 	AudioManager.set_gameplay_intensity(false)
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.position = Vector3(-1.45, 0.25, -0.55)
+		dragon_showcase.rotation_degrees.y = 14.0
+		dragon_showcase.call("set_showcase_visible", true)
+		dragon_showcase.call("set_pedestal_visible", false)
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", false)
@@ -482,12 +533,15 @@ func _open_home_page() -> void:
 	spawner.call("reset_track")
 	spawner.call("set_animations_active", false)
 	hud.call("configure_character_animations", player.call("get_available_animations"), String(player.call("get_current_showcase_animation")))
+	_sync_dragon_hud()
 	hud.call("show_home", total_coins, total_diamonds, best_score, _world_ready_text)
 
 func _open_mode_select_page() -> void:
 	if not _world_loaded:
 		return
 	current_page = GamePage.MODE_SELECT
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	hud.call("show_mode_select", selected_mode, total_coins, total_diamonds, difficulty_mode)
 
 func _on_mode_play_pressed(mode_id: int) -> void:
@@ -503,17 +557,28 @@ func _open_characters_page() -> void:
 	AudioManager.set_gameplay_intensity(false)
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.position = Vector3(-1.45, 0.22, -0.25)
+		dragon_showcase.rotation_degrees.y = 16.0
+		dragon_showcase.call("set_showcase_visible", true)
+		dragon_showcase.call("set_pedestal_visible", true)
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", true)
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
 	hud.call("configure_character_animations", player.call("get_available_animations"), String(player.call("get_current_showcase_animation")))
+	_sync_dragon_hud()
 	hud.call("show_characters", selected_character_id, total_coins, total_diamonds)
 
 func _open_upgrade_page() -> void:
 	get_tree().paused = false
 	current_page = GamePage.UPGRADE
 	is_running = false
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.position = Vector3(-1.45, 0.22, -0.25)
+		dragon_showcase.rotation_degrees.y = 16.0
+		dragon_showcase.call("set_showcase_visible", true)
+		dragon_showcase.call("set_pedestal_visible", true)
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", true)
@@ -521,18 +586,26 @@ func _open_upgrade_page() -> void:
 
 func _open_shop_page() -> void:
 	current_page = GamePage.SHOP
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	hud.call("show_shop", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id, 0)
 
 func _open_shop_coins_tab() -> void:
 	current_page = GamePage.SHOP
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	hud.call("show_shop", total_coins, total_diamonds, owned_items, equipped_skin, equipped_weapon, selected_character_id, 3)
 
 func _open_profile_page() -> void:
 	current_page = GamePage.PROFILE
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	hud.call("show_profile", "Player123", player_level, player_xp, total_runs, total_coins, best_score)
 
 func _open_more_page() -> void:
 	current_page = GamePage.MORE
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	var today_str: String = Time.get_date_string_from_system()
 	var can_claim: bool = (daily_claimed_day != today_str)
 	hud.call("show_more", can_claim, total_runs, best_score, total_coins)
@@ -542,6 +615,8 @@ func _open_settings_page() -> void:
 	current_page = GamePage.SETTINGS
 	is_running = false
 	is_game_over = false
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	AudioManager.set_gameplay_intensity(false)
 	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
 	hud.call("show_settings")
@@ -724,6 +799,8 @@ func _start_run_with_intro() -> void:
 	next_revive_spawn_sec = randf_range(240.0, 300.0)
 
 	AudioManager.set_gameplay_intensity(true)
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.call("set_showcase_visible", false)
 	player.call("reset_player")
 	player.call("set_showcase_mode", false)
 	player.call("set_pedestal_visible", false)
@@ -1008,14 +1085,18 @@ func _process(delta: float) -> void:
 	var target_fov: float = 62.0
 
 	match current_page:
-		GamePage.WELCOME, GamePage.LOADING, GamePage.HOME, GamePage.MODE_SELECT, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS:
+		GamePage.HOME:
+			target_pos = Vector3(0.65, 2.25, 5.85)
+			target_look = Vector3(-0.35, 1.05, -4.5)
+			target_fov = 60.0
+		GamePage.WELCOME, GamePage.LOADING, GamePage.MODE_SELECT, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS:
 			target_pos = Vector3(0.95, 2.35, 5.25)
 			target_look = Vector3(-0.35, 1.38, -4.5)
 			target_fov = 60.0
 		GamePage.CHARACTERS, GamePage.UPGRADE:
-			target_pos = Vector3(0.25, 1.72, 3.65)
-			target_look = Vector3(0.0, 1.02, 0.0)
-			target_fov = 50.0
+			target_pos = Vector3(0.0, 1.75, 5.45)
+			target_look = Vector3(-0.45, 0.45, 0.0)
+			target_fov = 54.0
 		GamePage.INTRO:
 			# Crisp 2.4s Forward Scenic Jungle & Temple Tour — ALWAYS looking forward down -Z!
 			if _intro_timer < 0.85:

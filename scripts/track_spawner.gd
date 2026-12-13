@@ -37,6 +37,7 @@ const ICE_HURDLE_POOL_SIZE: int = 3
 const ICE_CRYSTAL_POOL_SIZE: int = 3
 const ICE_PINE_POOL_SIZE: int = 4
 const ICE_DRAGON_POOL_SIZE: int = 2
+const FIRE_DRAGON_POOL_SIZE: int = 4
 const COIN_POOL_SIZE: int = 24
 
 const SEARCH_FOLDERS: Array[String] = [
@@ -79,6 +80,7 @@ var _ice_arch_pool: Array[Dictionary] = []      # Single-Lane Ice Arch (Slide Un
 var _ice_crystal_pool: Array[Dictionary] = []   # Glowing Ice Crystal Formation (Swipe Dodge!)
 var _ice_pine_pool: Array[Dictionary] = []      # Tall Snowy Pine Tree (Swipe Dodge!)
 var _ice_dragon_pool: Array[Dictionary] = []    # Swooping Ice Dragon Boss (Swipe Dodge!)
+var _fire_dragon_pool: Array[Dictionary] = []   # Animated Fire Dragon (4 Attack Styles!)
 var _ice_guardian_dragons: Array[Dictionary] = []
 var _ice_seg_holders: Array[Node3D] = []
 var _temple_seg_holders: Array[Node3D] = []
@@ -106,7 +108,7 @@ var _revive_spawn_queued: bool = false
 
 var _load_step: int = 0
 var _load_timer: float = 0.0
-const TOTAL_LOAD_STEPS: int = 16
+const TOTAL_LOAD_STEPS: int = 17
 
 # Shared materials
 var mat_stone_floor: StandardMaterial3D
@@ -289,6 +291,7 @@ func _process(delta: float) -> void:
 
 	_anim_frame += 1
 	_animate_active_powerups(_anim_time, dt)
+	_animate_active_fire_dragons(_anim_time, dt)
 	if active_mode == 3:
 		_animate_ice_world(_anim_time)
 	else:
@@ -365,10 +368,13 @@ func _run_next_load_step() -> void:
 			environment_progress.emit(15, TOTAL_LOAD_STEPS, "Ice Bridge & Frost Gates")
 		15:
 			_setup_ice_world_obstacles_and_dragons()
+			environment_progress.emit(16, TOTAL_LOAD_STEPS, "Ice Dragons & Crystals")
+		16:
+			_setup_fire_dragon_obstacle_pool()
 			is_world_loaded = true
 			set_mode_theme(active_mode)
 			reset_track()
-			environment_progress.emit(16, TOTAL_LOAD_STEPS, "All Worlds Ready!")
+			environment_progress.emit(17, TOTAL_LOAD_STEPS, "Fire Dragon & Worlds Ready!")
 	_load_step += 1
 
 func _load_tex_safe(path: String) -> Texture2D:
@@ -2080,6 +2086,138 @@ func _animate_ice_world(t: float) -> void:
 			piv.rotation.z = sin(t * 1.7 + ph) * 0.05
 
 # ---------------------------------------------------------------------------
+# 10C. ANIMATED FIRE DRAGON OBSTACLE POOL (4 DISTINCT DODGE BEHAVIORS!)
+# ---------------------------------------------------------------------------
+func _collect_dragon_fire_nodes(node: Node, out_nodes: Array[Node3D]) -> void:
+	if node is Node3D:
+		var low: String = node.name.to_lower()
+		if low == "fireouter" or low == "firemid" or low == "firecore":
+			out_nodes.append(node as Node3D)
+	for child: Node in node.get_children():
+		_collect_dragon_fire_nodes(child, out_nodes)
+
+func _setup_fire_dragon_obstacle_pool() -> void:
+	var dragon_path: String = "res://assets/dragon/dragon_with_fire.glb"
+	var packed_dragon: PackedScene = null
+	if ResourceLoader.exists(dragon_path):
+		var res: Resource = load(dragon_path)
+		if res is PackedScene:
+			packed_dragon = res as PackedScene
+
+	for i: int in range(FIRE_DRAGON_POOL_SIZE):
+		var root := Node3D.new()
+		root.visible = false
+		root.position = Vector3(0.0, -40.0, 40.0)
+
+		var pivot := Node3D.new()
+		var ap: AnimationPlayer = null
+		var fire_nodes: Array[Node3D] = []
+
+		if packed_dragon != null:
+			var inst: Node = packed_dragon.instantiate()
+			if inst is Node3D:
+				var root3d: Node3D = inst as Node3D
+				_strip_collisions(root3d)
+				var meshes: Array[MeshInstance3D] = []
+				_collect_meshes(root3d, meshes)
+				if not meshes.is_empty():
+					var aabb: AABB = _compute_combined_aabb(root3d, meshes)
+					var s_h: float = 1.75 / maxf(aabb.size.y, 0.01)
+					var s_w: float = 2.45 / maxf(aabb.size.z, 0.01)
+					var s: float = clampf(minf(s_h, s_w), 0.01, 500.0)
+					root3d.scale = Vector3(s, s, s)
+					var c: Vector3 = aabb.get_center()
+					root3d.position = Vector3(-c.x * s, -aabb.position.y * s, -c.z * s)
+					# Dragon faces -X in model space -> +90 deg Y aims head & fire +Z toward incoming player!
+					root3d.rotation_degrees.y = 90.0
+					for m: MeshInstance3D in meshes:
+						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+						m.visibility_range_end = 82.0
+					_collect_dragon_fire_nodes(root3d, fire_nodes)
+					ap = _find_animation_player(root3d)
+					if ap != null:
+						ap.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_MANUAL
+					pivot.add_child(root3d)
+				else:
+					root3d.queue_free()
+					_build_fallback_goblin(pivot)
+			else:
+				_build_fallback_goblin(pivot)
+		else:
+			_build_fallback_goblin(pivot)
+
+		root.add_child(pivot)
+		var slide_bar := _make_mesh(mesh_slide_warn_bar, mat_slide_warn, Vector3(0.0, 0.03, 0.0))
+		slide_bar.visible = false
+		root.add_child(slide_bar)
+		var ring := _make_mesh(mesh_crystal_ring, mat_boost_glow, Vector3(0.0, 0.04, 0.0))
+		ring.visible = true
+		root.add_child(ring)
+		add_child(root)
+		_fire_dragon_pool.append({
+			"node": root,
+			"pivot": pivot,
+			"anim_player": ap,
+			"fire_nodes": fire_nodes,
+			"slide_bar": slide_bar,
+			"ring": ring,
+			"behavior": 0,
+			"start_lane": 0,
+			"target_lane": 0,
+			"phase": float(i) * 1.45,
+			"active": false,
+			"warned": false
+		})
+
+func _set_fire_dragon_flame(entry: Dictionary, enabled: bool, t: float) -> void:
+	var fnodes: Array = entry["fire_nodes"]
+	for idx: int in range(fnodes.size()):
+		var fn: Node3D = fnodes[idx] as Node3D
+		if not is_instance_valid(fn):
+			continue
+		if enabled:
+			var px: float = 1.12 + sin(t * 22.0 + float(idx)) * 0.14
+			var pyz: float = 1.06 + cos(t * 18.0 + float(idx)) * 0.12
+			fn.visible = true
+			fn.scale = Vector3(px, pyz, pyz)
+			fn.rotation.x = t * (4.5 + float(idx) * 2.0)
+		else:
+			fn.scale = Vector3(0.0001, 0.0001, 0.0001)
+
+func _animate_active_fire_dragons(t: float, dt: float) -> void:
+	for entry: Dictionary in _fire_dragon_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		if not is_instance_valid(n) or n.position.z < -62.0 or n.position.z > 8.0:
+			continue
+		var ap: AnimationPlayer = entry["anim_player"]
+		if ap != null:
+			ap.advance(dt)
+		var behavior: int = int(entry["behavior"])
+		var ph: float = float(entry["phase"])
+		var pivot: Node3D = entry["pivot"]
+		_set_fire_dragon_flame(entry, behavior == 1, t + ph)
+		match behavior:
+			0:
+				# High swoop hovering above slide clearance
+				pivot.position.y = 1.66 + sin(t * 5.6 + ph) * 0.10
+				pivot.rotation.z = sin(t * 3.4 + ph) * 0.06
+			1:
+				# Grounded fire-breather
+				pivot.position.y = 0.04
+				pivot.rotation.z = sin(t * 2.4 + ph) * 0.03
+			2:
+				# Low snapping tail-whip / bite
+				pivot.position.y = 0.0
+				pivot.rotation.z = sin(t * 4.2 + ph) * 0.04
+			_:
+				# Swooping lane-crosser banking toward target lane
+				pivot.position.y = 0.78 + sin(t * 6.4 + ph) * 0.16
+				var dir_x: float = signf(float(int(entry["target_lane"]) - int(entry["start_lane"])))
+				pivot.rotation.z = -dir_x * 0.28 + sin(t * 5.0 + ph) * 0.06
+
+# ---------------------------------------------------------------------------
 # 11. TRACK RESET, CLEAR ON REVIVE, POOLED ACTIVATION & COLLISIONS
 # ---------------------------------------------------------------------------
 func _deactivate_pool(pool: Array[Dictionary]) -> void:
@@ -2093,7 +2231,8 @@ func _deactivate_pool(pool: Array[Dictionary]) -> void:
 func clear_obstacles_near_player() -> void:
 	for pool: Array[Dictionary] in [
 		_hurdle_pool, _arch_pool, _torii_pool, _crystal_pool, _ancient_obs_pool, _goblin_pool,
-		_ice_hurdle_pool, _ice_arch_pool, _ice_crystal_pool, _ice_pine_pool, _ice_dragon_pool
+		_ice_hurdle_pool, _ice_arch_pool, _ice_crystal_pool, _ice_pine_pool, _ice_dragon_pool,
+		_fire_dragon_pool
 	]:
 		for entry: Dictionary in pool:
 			if bool(entry["active"]):
@@ -2126,6 +2265,7 @@ func reset_track() -> void:
 	_deactivate_pool(_ice_crystal_pool)
 	_deactivate_pool(_ice_pine_pool)
 	_deactivate_pool(_ice_dragon_pool)
+	_deactivate_pool(_fire_dragon_pool)
 	_deactivate_pool(_shield_pool)
 	_deactivate_pool(_magnet_pool)
 	_deactivate_pool(_boost_pool)
@@ -2215,6 +2355,86 @@ func _try_activate_ice_tree(lane: int, z_pos: float) -> bool:
 			return true
 	return false
 
+func _pick_dragon_anim(ap: AnimationPlayer, candidates: Array[String]) -> void:
+	if ap == null:
+		return
+	var raw_list: PackedStringArray = ap.get_animation_list()
+	for cand: String in candidates:
+		for r: String in raw_list:
+			if r.to_lower() == cand.to_lower():
+				var anim_res: Animation = ap.get_animation(r)
+				if anim_res != null:
+					anim_res.loop_mode = Animation.LOOP_LINEAR
+				ap.play(r, 0.08)
+				ap.advance(0.02)
+				return
+	if not raw_list.is_empty():
+		var fallback: String = raw_list[0]
+		var anim_res2: Animation = ap.get_animation(fallback)
+		if anim_res2 != null:
+			anim_res2.loop_mode = Animation.LOOP_LINEAR
+		ap.play(fallback, 0.08)
+		ap.advance(0.02)
+
+func _try_activate_fire_dragon(lane: int, z_pos: float, behavior_override: int = -1) -> Dictionary:
+	for entry: Dictionary in _fire_dragon_pool:
+		if not bool(entry["active"]):
+			var behavior: int = behavior_override if (behavior_override >= 0 and behavior_override <= 3) else ((_spawned_index % 4) if _spawned_index <= 14 else _rng.randi_range(0, 3))
+			var start_l: int = clampi(lane, -1, 1)
+			var target_l: int = start_l
+			if behavior == 3:
+				if start_l == -1:
+					target_l = 0
+				elif start_l == 1:
+					target_l = 0
+				else:
+					target_l = -1 if _rng.randf() < 0.5 else 1
+			entry["active"] = true
+			entry["warned"] = false
+			entry["behavior"] = behavior
+			entry["start_lane"] = start_l
+			entry["target_lane"] = target_l
+			var n: Node3D = entry["node"]
+			var pivot: Node3D = entry["pivot"]
+			var slide_bar: MeshInstance3D = entry["slide_bar"]
+			var ring: MeshInstance3D = entry["ring"]
+			var ap: AnimationPlayer = entry["anim_player"]
+			n.position = Vector3(float(start_l) * LANE_WIDTH, 0.0, z_pos)
+			pivot.rotation = Vector3.ZERO
+			match behavior:
+				0:
+					# Swoop High: Hovering overhead — SLIDE UNDER!
+					pivot.position = Vector3(0.0, 1.66, 0.0)
+					slide_bar.visible = true
+					ring.visible = false
+					_pick_dragon_anim(ap, ["Fly", "Hover", "Glide"])
+					_set_fire_dragon_flame(entry, false, _anim_time)
+				1:
+					# Fire Breath: Guarding lane with 3D fire jet — SWIPE LEFT/RIGHT!
+					pivot.position = Vector3(0.0, 0.04, 0.0)
+					slide_bar.visible = false
+					ring.visible = true
+					_pick_dragon_anim(ap, ["Fire Breath", "Roar"])
+					_set_fire_dragon_flame(entry, true, _anim_time)
+				2:
+					# Low Tail Whip / Bite: Grounded attack — JUMP OVER OR SWIPE!
+					pivot.position = Vector3(0.0, 0.0, 0.0)
+					slide_bar.visible = false
+					ring.visible = true
+					_pick_dragon_anim(ap, ["Tail Whip", "Bite", "Rear Up"])
+					_set_fire_dragon_flame(entry, false, _anim_time)
+				_:
+					# Lane Cross: Sweeps laterally across adjacent lane — WATCH DIRECTION & SWIPE!
+					pivot.position = Vector3(0.0, 0.78, 0.0)
+					slide_bar.visible = false
+					ring.visible = true
+					var cross_anims: Array[String] = ["Bank Right", "Fly Fast"] if target_l > start_l else ["Bank Left", "Fly Fast"]
+					_pick_dragon_anim(ap, cross_anims)
+					_set_fire_dragon_flame(entry, false, _anim_time)
+			n.visible = true
+			return {"ok": true, "jumpable": (behavior == 2), "avoid_lane": target_l}
+	return {"ok": false, "jumpable": false, "avoid_lane": lane}
+
 func _activate_coin(lane: int, y_pos: float, z_pos: float) -> void:
 	if not is_instance_valid(_coin_mmi) or _coin_mmi.multimesh == null:
 		return
@@ -2239,23 +2459,39 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 
 	# --- STANDARD 3-LANE ROAD (Temple/Jungle/Sky vs. Ice Kingdom!) ---
 	var blocked_lane: int = _rng.randi_range(-1, 1)
+	var avoid_lane: int = blocked_lane
 	var is_jumpable: bool = false
 
-	if active_mode == 3:
-		var roll_ice: float = _rng.randf()
-		if roll_ice < 0.22 and _try_activate_pool(_ice_arch_pool, blocked_lane, z_center):
-			is_jumpable = false
-		elif roll_ice < 0.42 and _try_activate_pool(_ice_hurdle_pool, blocked_lane, z_center):
+	if _spawned_index == 2 or (_spawned_index % 3 == 0 and _rng.randf() < 0.72):
+		var dr_res: Dictionary = _try_activate_fire_dragon(blocked_lane, z_center - 1.5)
+		if bool(dr_res["ok"]):
+			is_jumpable = bool(dr_res["jumpable"])
+			avoid_lane = int(dr_res["avoid_lane"])
+		elif active_mode == 3:
+			_try_activate_pool(_ice_crystal_pool, blocked_lane, z_center)
+		else:
+			_try_activate_pool(_hurdle_pool, blocked_lane, z_center)
 			is_jumpable = true
-		elif roll_ice < 0.62 and _try_activate_pool(_ice_crystal_pool, blocked_lane, z_center):
+	elif active_mode == 3:
+		var roll_ice: float = _rng.randf()
+		if roll_ice < 0.20 and _try_activate_pool(_ice_arch_pool, blocked_lane, z_center):
 			is_jumpable = false
-		elif roll_ice < 0.84 and _try_activate_ice_tree(blocked_lane, z_center):
+		elif roll_ice < 0.38 and _try_activate_pool(_ice_hurdle_pool, blocked_lane, z_center):
+			is_jumpable = true
+		elif roll_ice < 0.56 and _try_activate_pool(_ice_crystal_pool, blocked_lane, z_center):
 			is_jumpable = false
-		elif _try_activate_pool(_ice_dragon_pool, blocked_lane, z_center - 4.0):
+		elif roll_ice < 0.76 and _try_activate_ice_tree(blocked_lane, z_center):
+			is_jumpable = false
+		elif roll_ice < 0.90 and _try_activate_pool(_ice_dragon_pool, blocked_lane, z_center - 4.0):
 			is_jumpable = false
 		else:
-			_try_activate_pool(_ice_crystal_pool, blocked_lane, z_center)
-			is_jumpable = false
+			var dr_ice: Dictionary = _try_activate_fire_dragon(blocked_lane, z_center - 2.0)
+			if bool(dr_ice["ok"]):
+				is_jumpable = bool(dr_ice["jumpable"])
+				avoid_lane = int(dr_ice["avoid_lane"])
+			else:
+				_try_activate_pool(_ice_crystal_pool, blocked_lane, z_center)
+				is_jumpable = false
 	elif _spawned_index >= 5 and (_spawned_index % 8 == 5):
 		if _try_activate_upright_ancient_tree(blocked_lane, z_center):
 			is_jumpable = false
@@ -2264,19 +2500,26 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 			is_jumpable = true
 	else:
 		var roll: float = _rng.randf()
-		if roll < 0.18:
+		if roll < 0.16:
 			_try_activate_pool(_arch_pool, blocked_lane, z_center)
 			is_jumpable = false
-		elif roll < 0.36:
+		elif roll < 0.31:
 			_try_activate_pool(_hurdle_pool, blocked_lane, z_center)
 			is_jumpable = true
-		elif roll < 0.52 and _try_activate_fire_obstacle(blocked_lane, z_center):
+		elif roll < 0.44 and _try_activate_fire_obstacle(blocked_lane, z_center):
 			is_jumpable = true
-		elif roll < 0.68:
+		elif roll < 0.58:
 			_try_activate_pool(_torii_pool, blocked_lane, z_center)
 			is_jumpable = true
-		elif roll < 0.85 and _try_activate_pool(_goblin_pool, blocked_lane, z_center - 4.0):
+		elif roll < 0.72 and _try_activate_pool(_goblin_pool, blocked_lane, z_center - 4.0):
 			is_jumpable = false
+		elif roll < 0.88:
+			var dr_t: Dictionary = _try_activate_fire_dragon(blocked_lane, z_center - 2.0)
+			if bool(dr_t["ok"]):
+				is_jumpable = bool(dr_t["jumpable"])
+				avoid_lane = int(dr_t["avoid_lane"])
+			else:
+				_try_activate_pool(_crystal_pool, blocked_lane, z_center)
 		elif _try_activate_pool(_crystal_pool, blocked_lane, z_center):
 			is_jumpable = false
 		else:
@@ -2286,23 +2529,34 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 	# Glowing Powerups (or rare 4-5 min Diamond Revival Heart!)
 	var powerup_lane: int = -99
 	if _revive_spawn_queued:
-		powerup_lane = blocked_lane
-		while powerup_lane == blocked_lane:
-			powerup_lane = _rng.randi_range(-1, 1)
+		for _ptry: int in range(6):
+			var pcand: int = _rng.randi_range(-1, 1)
+			if pcand != blocked_lane and pcand != avoid_lane:
+				powerup_lane = pcand
+				break
+		if powerup_lane == -99:
+			powerup_lane = 0 if blocked_lane != 0 else 1
 		if _try_activate_pool(_revive_pool, powerup_lane, z_center + 8.5):
 			_revive_spawn_queued = false
 	elif _spawned_index >= 2 and (_spawned_index % pwr_every == 2):
-		powerup_lane = blocked_lane
-		while powerup_lane == blocked_lane:
-			powerup_lane = _rng.randi_range(-1, 1)
+		for _ptry2: int in range(6):
+			var pcand2: int = _rng.randi_range(-1, 1)
+			if pcand2 != blocked_lane and pcand2 != avoid_lane:
+				powerup_lane = pcand2
+				break
+		if powerup_lane == -99:
+			powerup_lane = 0 if blocked_lane != 0 else 1
 		_spawn_next_powerup(powerup_lane, z_center + 8.5)
 
 	# Difficulty-scaled secondary obstacle (always leaves 1+ clear lane!)
 	if _spawned_index >= dual_start and _rng.randf() < dual_chance:
-		var other_lane: int = blocked_lane
-		while other_lane == blocked_lane:
-			other_lane = _rng.randi_range(-1, 1)
-		if other_lane != powerup_lane:
+		var other_lane: int = -99
+		for _otry: int in range(6):
+			var ocand: int = _rng.randi_range(-1, 1)
+			if ocand != blocked_lane and ocand != avoid_lane:
+				other_lane = ocand
+				break
+		if other_lane != -99 and other_lane != powerup_lane:
 			if active_mode == 3:
 				if _rng.randf() < 0.5:
 					_try_activate_pool(_ice_hurdle_pool, other_lane, z_center - 10.5)
@@ -2635,6 +2889,61 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 					hit_detected = true
 			elif not hit_detected:
 				hit_detected = true
+
+	# 9C. Animated Fire Dragon (4 Attack Styles: Swoop High, Fire Breath, Low Tail, Lane-Cross!)
+	var fire_dragon_mult: float = 1.08 if difficulty_mode == 0 else (1.16 if difficulty_mode == 1 else 1.24)
+	for entry: Dictionary in _fire_dragon_pool:
+		if not bool(entry["active"]):
+			continue
+		var n: Node3D = entry["node"]
+		var behavior: int = int(entry["behavior"])
+		var speed_factor: float = 1.0 if behavior == 1 or behavior == 2 else fire_dragon_mult
+		n.position.z += dz * speed_factor
+		var oz: float = n.position.z
+		if behavior == 3:
+			var sx: float = float(int(entry["start_lane"])) * LANE_WIDTH
+			var tx: float = float(int(entry["target_lane"])) * LANE_WIDTH
+			var u: float = clampf((oz - (-42.0)) / 28.0, 0.0, 1.0)
+			var smooth_u: float = u * u * (3.0 - 2.0 * u)
+			n.position.x = lerpf(sx, tx, smooth_u)
+
+		if not bool(entry.get("warned", false)) and oz > -30.0 and oz < -10.0:
+			entry["warned"] = true
+			match behavior:
+				0:
+					hazard_warning.emit("dragon_slide", "🐉 SWOOPING DRAGON — SWIPE DOWN TO SLIDE!", Color(0.18, 0.94, 1.0))
+				1:
+					hazard_warning.emit("dragon_fire", "🔥 FIRE DRAGON BREATH — SWIPE LEFT OR RIGHT!", Color(1.0, 0.44, 0.14))
+				2:
+					hazard_warning.emit("dragon_jump", "🐉 DRAGON TAIL WHIP — SWIPE UP TO JUMP!", Color(1.0, 0.78, 0.20))
+				_:
+					var dir_txt: String = "RIGHT →" if int(entry["target_lane"]) > int(entry["start_lane"]) else "← LEFT"
+					hazard_warning.emit("dragon_cross", "⚡ FLYING DRAGON (%s) — DODGE LANE!" % dir_txt, Color(1.0, 0.34, 0.62))
+
+		if oz > 10.0:
+			entry["active"] = false
+			n.visible = false
+		else:
+			var dx_ok: bool = absf(n.position.x - px) < 0.92
+			var hit_dragon: bool = false
+			if dx_ok:
+				match behavior:
+					0:
+						hit_dragon = absf(oz) < 0.68 and (not player_sliding) and py < 2.20
+					1:
+						hit_dragon = (oz > -1.30 and oz < 0.72) and py < 2.15
+					2:
+						hit_dragon = absf(oz) < 0.64 and py < 0.88
+					_:
+						hit_dragon = absf(oz) < 0.68 and py < 2.20
+			if hit_dragon:
+				if smash_through:
+					entry["active"] = false
+					n.visible = false
+					if not boost_active:
+						hit_detected = true
+				elif not hit_detected:
+					hit_detected = true
 
 	# 10. All 5 Glowing Powerup Pickups (Shield, Magnet, Speed Boost, 2X Coins, Diamond Revival Heart!)
 	for entry: Dictionary in _shield_pool:

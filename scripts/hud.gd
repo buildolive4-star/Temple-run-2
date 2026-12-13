@@ -13,6 +13,9 @@ signal open_settings_pressed
 signal back_to_home_pressed
 signal character_selected(char_id: String)
 signal character_animation_pressed(anim_name: String)
+signal dragon_animation_pressed(anim_name: String)
+signal dragon_fire_mode_pressed(mode: String)
+signal dragon_pause_toggled
 signal upgrade_hero_pressed(stat_key: String)
 signal shop_buy_item(item_id: String, cost: int, currency: String)
 signal claim_daily_reward
@@ -65,6 +68,8 @@ var home_status_label: Label
 var home_play_btn: Button
 var home_anim_bar: PanelContainer
 var home_anim_row: HBoxContainer
+var home_dragon_bar: PanelContainer
+var home_dragon_row: HBoxContainer
 var _world_ready: bool = false
 var _load_pct: int = 0
 
@@ -82,6 +87,8 @@ var char_coins_label: Label
 var char_diamonds_label: Label
 var char_anim_bar: PanelContainer
 var char_anim_row: HBoxContainer
+var char_dragon_bar: PanelContainer
+var char_dragon_row: HBoxContainer
 var _char_buttons: Dictionary = {}
 var _char_catalog: Array[Dictionary] = []
 var _char_order: Array[String] = ["hero_boy", "soldier", "fantasy_warrior", "explorer"]
@@ -90,6 +97,16 @@ var _anim_catalog: Array[Dictionary] = []
 var _active_anim_name: String = "run"
 var _anim_buttons_home: Dictionary = {}
 var _anim_buttons_char: Dictionary = {}
+var _dragon_anim_catalog: Array[Dictionary] = []
+var _dragon_active_anim: String = "Hover"
+var _dragon_fire_mode: String = "auto"
+var _dragon_paused: bool = false
+var _dragon_buttons_home: Dictionary = {}
+var _dragon_buttons_char: Dictionary = {}
+var _dragon_fire_btns_home: Dictionary = {}
+var _dragon_fire_btns_char: Dictionary = {}
+var _dragon_pause_btn_home: Button
+var _dragon_pause_btn_char: Button
 
 # Upgrade widgets
 var upg_coins_label: Label
@@ -545,6 +562,16 @@ func _build_home_page(parent: Control) -> void:
 	)
 	right_menu.add_child(more_btn)
 
+	# Scrollable Fire Dragon Controls & 19-Animation Bar beside Hero on Home Screen!
+	home_dragon_bar = _make_dragon_panel(true)
+	home_dragon_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	home_dragon_bar.offset_left = 16
+	home_dragon_bar.offset_right = -16
+	home_dragon_bar.offset_top = -270
+	home_dragon_bar.offset_bottom = -178
+	home_dragon_bar.visible = false
+	page_home.add_child(home_dragon_bar)
+
 	# Scrollable Animation Action Bar directly below the 3D Hero on Home Screen!
 	home_anim_bar = _make_anim_strip_panel(true)
 	home_anim_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -763,14 +790,14 @@ func _build_characters_page(parent: Control) -> void:
 	char_diamonds_label = curr["diamonds"]
 	top.add_child(curr["box"])
 
-	# Large Yellow Left & Right Navigation Arrows
+	# Large Yellow Left & Right Navigation Arrows (raised above stacked Dragon + Hero bars)
 	var prev_btn := Button.new()
 	prev_btn.text = "◀"
 	prev_btn.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	prev_btn.offset_left = 16
 	prev_btn.offset_right = 88
-	prev_btn.offset_top = -54
-	prev_btn.offset_bottom = 34
+	prev_btn.offset_top = -220
+	prev_btn.offset_bottom = -140
 	_style_button(prev_btn, Color(0.96, 0.76, 0.10), Color(1.0, 0.94, 0.56), Color(0.12, 0.08, 0.02), 34, 22)
 	prev_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
@@ -783,14 +810,24 @@ func _build_characters_page(parent: Control) -> void:
 	next_btn.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
 	next_btn.offset_left = -88
 	next_btn.offset_right = -16
-	next_btn.offset_top = -54
-	next_btn.offset_bottom = 34
+	next_btn.offset_top = -220
+	next_btn.offset_bottom = -140
 	_style_button(next_btn, Color(0.96, 0.76, 0.10), Color(1.0, 0.94, 0.56), Color(0.12, 0.08, 0.02), 34, 22)
 	next_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
 		_cycle_character(1)
 	)
 	page_characters.add_child(next_btn)
+
+	# Scrollable Fire Dragon Controls & 19-Animation Bar above Hero Actions!
+	char_dragon_bar = _make_dragon_panel(false)
+	char_dragon_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	char_dragon_bar.offset_left = 18
+	char_dragon_bar.offset_right = -18
+	char_dragon_bar.offset_top = -470
+	char_dragon_bar.offset_bottom = -378
+	char_dragon_bar.visible = false
+	page_characters.add_child(char_dragon_bar)
 
 	# Scrollable Animation Action Bar directly below the 3D Hero on Pedestal!
 	char_anim_bar = _make_anim_strip_panel(false)
@@ -899,6 +936,82 @@ func _make_anim_strip_panel(is_home: bool) -> PanelContainer:
 		home_anim_row = btn_row
 	else:
 		char_anim_row = btn_row
+	return panel
+
+func _style_compact_button(btn: Button, bg: Color, border: Color, text_col: Color, font_px: int = 13, radius: int = 12) -> void:
+	btn.add_theme_font_size_override("font_size", font_px)
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", text_col)
+	btn.add_theme_color_override("font_pressed_color", text_col)
+	btn.add_theme_stylebox_override("normal", _make_style(bg, border, radius, 2, 5, false))
+	btn.add_theme_stylebox_override("hover", _make_style(bg.lightened(0.12), border.lightened(0.14), radius, 2, 5, false))
+	btn.add_theme_stylebox_override("pressed", _make_style(bg.darkened(0.14), border, radius, 2, 5, false))
+	btn.add_theme_stylebox_override("focus", _make_style(bg, border, radius, 2, 5, false))
+
+func _make_dragon_panel(is_home: bool) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _make_style(Color(0.06, 0.07, 0.14, 0.93), Color(1.0, 0.48, 0.14, 0.90), 18, 2, 6, true))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	panel.add_child(v)
+
+	# Row 1: Dragon badge + Fire mode controls (Auto / Hamesha ON / OFF) + Pause/Resume
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.add_theme_constant_override("separation", 5)
+	v.add_child(ctrl_row)
+
+	ctrl_row.add_child(_make_badge_chip("🐉 DRAGON", Color(0.28, 0.11, 0.04), Color(1.0, 0.56, 0.16), Color(1.0, 0.88, 0.48), 86.0, 30.0, 11))
+	ctrl_row.add_child(_make_label("Fire:", 12, Color(0.86, 0.90, 0.96), HORIZONTAL_ALIGNMENT_LEFT, false))
+
+	var fire_map: Dictionary = {}
+	for fspec: Array in [["auto", "🔥 Auto"], ["on", "Hamesha ON"], ["off", "OFF"]]:
+		var fmode: String = String(fspec[0])
+		var flbl: String = String(fspec[1])
+		var fb := Button.new()
+		fb.text = flbl
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fb.custom_minimum_size = Vector2(0, 30)
+		fb.pressed.connect(func() -> void:
+			AudioManager.play_click()
+			_dragon_fire_mode = fmode
+			_refresh_dragon_controls_styles()
+			dragon_fire_mode_pressed.emit(fmode)
+		)
+		ctrl_row.add_child(fb)
+		fire_map[fmode] = fb
+
+	var pbtn := Button.new()
+	pbtn.text = "⏸ Pause"
+	pbtn.custom_minimum_size = Vector2(92, 30)
+	pbtn.pressed.connect(func() -> void:
+		AudioManager.play_click()
+		_dragon_paused = not _dragon_paused
+		_refresh_dragon_controls_styles()
+		dragon_pause_toggled.emit()
+	)
+	ctrl_row.add_child(pbtn)
+
+	# Row 2: Scrollable all 19 Dragon Animations
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size = Vector2(0, 40)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	btn_row.add_theme_constant_override("separation", 6)
+	scroll.add_child(btn_row)
+
+	if is_home:
+		home_dragon_row = btn_row
+		_dragon_fire_btns_home = fire_map
+		_dragon_pause_btn_home = pbtn
+	else:
+		char_dragon_row = btn_row
+		_dragon_fire_btns_char = fire_map
+		_dragon_pause_btn_char = pbtn
 	return panel
 
 func _cycle_character(step: int) -> void:
@@ -1942,6 +2055,79 @@ func _refresh_anim_strip_styles() -> void:
 			else:
 				_style_button(btn, Color(0.10, 0.16, 0.28), Color(0.38, 0.64, 0.92), Color(0.88, 0.94, 1.0), 13, 13)
 
+func configure_dragon_animations(anims: Array[Dictionary], active_anim: String, fire_mode: String = "auto", is_paused: bool = false) -> void:
+	var needs_rebuild: bool = (anims.size() != _dragon_anim_catalog.size()) or _dragon_buttons_home.is_empty()
+	_dragon_anim_catalog = anims
+	_dragon_active_anim = active_anim
+	_dragon_fire_mode = fire_mode
+	_dragon_paused = is_paused
+	var has_anims: bool = not _dragon_anim_catalog.is_empty()
+	if is_instance_valid(home_dragon_bar):
+		home_dragon_bar.visible = has_anims
+	if is_instance_valid(char_dragon_bar):
+		char_dragon_bar.visible = has_anims
+	if needs_rebuild and has_anims:
+		_rebuild_dragon_strip(home_dragon_row, _dragon_buttons_home)
+		_rebuild_dragon_strip(char_dragon_row, _dragon_buttons_char)
+	_refresh_dragon_controls_styles()
+
+func _rebuild_dragon_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
+	btn_map.clear()
+	if not is_instance_valid(row):
+		return
+	for ch: Node in row.get_children():
+		row.remove_child(ch)
+		ch.queue_free()
+	for entry: Dictionary in _dragon_anim_catalog:
+		var anim_id: String = String(entry["id"])
+		var label_txt: String = String(entry["label"])
+		var btn := Button.new()
+		btn.text = label_txt
+		btn.custom_minimum_size = Vector2(96, 36)
+		btn.mouse_filter = Control.MOUSE_FILTER_PASS
+		btn.pressed.connect(func() -> void:
+			AudioManager.play_click()
+			_dragon_active_anim = anim_id
+			_dragon_paused = false
+			_refresh_dragon_controls_styles()
+			dragon_animation_pressed.emit(anim_id)
+		)
+		row.add_child(btn)
+		btn_map[anim_id] = btn
+
+func _refresh_dragon_controls_styles() -> void:
+	for fire_map: Dictionary in [_dragon_fire_btns_home, _dragon_fire_btns_char]:
+		for mode_var: Variant in fire_map.keys():
+			var mode_k: String = String(mode_var)
+			var fb: Button = fire_map[mode_k]
+			if not is_instance_valid(fb):
+				continue
+			if mode_k == _dragon_fire_mode:
+				var bg: Color = Color(0.92, 0.44, 0.08) if mode_k == "auto" else (Color(0.86, 0.22, 0.08) if mode_k == "on" else Color(0.32, 0.38, 0.48))
+				var bd: Color = Color(1.0, 0.88, 0.34) if mode_k != "off" else Color(0.76, 0.84, 0.96)
+				_style_compact_button(fb, bg, bd, Color.WHITE, 12, 11)
+			else:
+				_style_compact_button(fb, Color(0.11, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.90, 0.96), 11, 11)
+
+	for pb: Button in [_dragon_pause_btn_home, _dragon_pause_btn_char]:
+		if is_instance_valid(pb):
+			pb.text = "▶ Play" if _dragon_paused else "⏸ Pause"
+			if _dragon_paused:
+				_style_compact_button(pb, Color(0.14, 0.68, 0.28), Color(0.58, 1.0, 0.56), Color.WHITE, 12, 11)
+			else:
+				_style_compact_button(pb, Color(0.16, 0.22, 0.34), Color(0.98, 0.72, 0.24), Color(1.0, 0.92, 0.52), 12, 11)
+
+	for btn_map: Dictionary in [_dragon_buttons_home, _dragon_buttons_char]:
+		for key_var: Variant in btn_map.keys():
+			var anim_id: String = String(key_var)
+			var btn: Button = btn_map[anim_id]
+			if not is_instance_valid(btn):
+				continue
+			if anim_id == _dragon_active_anim:
+				_style_compact_button(btn, Color(0.90, 0.34, 0.08), Color(1.0, 0.88, 0.34), Color.WHITE, 12, 11)
+			else:
+				_style_compact_button(btn, Color(0.10, 0.14, 0.24), Color(0.42, 0.54, 0.74), Color(0.88, 0.94, 1.0), 11, 11)
+
 func show_characters(active_id: String, coins: int, diamonds: int) -> void:
 	_hide_all_pages()
 	_selected_char_id = active_id if _is_valid_char(active_id) else "hero_boy"
@@ -1949,6 +2135,7 @@ func show_characters(active_id: String, coins: int, diamonds: int) -> void:
 	char_diamonds_label.text = "♦ %d" % diamonds
 	_refresh_character_buttons()
 	_refresh_anim_strip_styles()
+	_refresh_dragon_controls_styles()
 	page_characters.visible = true
 
 func show_upgrade(hero_name: String, h_lvl: int, s_lvl: int, d_lvl: int, coins: int, _diamonds: int) -> void:
