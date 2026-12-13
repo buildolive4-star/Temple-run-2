@@ -58,8 +58,8 @@ var player_xp: int = 120
 var player_level: int = 1
 var camera_shake: float = 0.0
 
-var selected_character_id: String = "soldier"
-var selected_character_name: String = "Soldier"
+var selected_character_id: String = "hero_boy"
+var selected_character_name: String = "Hero Boy"
 var selected_mode: int = 3 # 0 = Temple Run, 1 = Jungle Run, 2 = Sky Run, 3 = Ice Kingdom
 var quality_mode: int = 1
 var difficulty_mode: int = 1 # 0 = Easy, 1 = Medium, 2 = Hard
@@ -69,11 +69,12 @@ var show_fps: bool = false
 var sound_enabled: bool = true
 var music_enabled: bool = true
 
-# Upgrades & Shop inventory (Soldier = Main Hero + Fantasy Hero + Explorer!)
+# Upgrades & Shop inventory (Hero Boy = Main Stunt Hero + Soldier + Fantasy Hero + Explorer!)
 var upgrade_health_lvl: int = 1
 var upgrade_speed_lvl: int = 1
 var upgrade_defense_lvl: int = 1
 var owned_items: Dictionary = {
+	"char_hero_boy": true,
 	"char_soldier": true,
 	"char_fantasy_warrior": true,
 	"char_explorer": true,
@@ -350,6 +351,7 @@ func _setup_world_nodes() -> void:
 	player.set_script(PlayerScript)
 	add_child(player)
 	player.connect("model_loaded", _on_character_model_loaded)
+	player.connect("animations_changed", _on_player_animations_changed)
 	player.call("select_character", selected_character_id)
 
 	chaser = Node3D.new()
@@ -374,6 +376,7 @@ func _setup_hud() -> void:
 	hud.open_settings_pressed.connect(_open_settings_page)
 	hud.back_to_home_pressed.connect(_open_home_page)
 	hud.character_selected.connect(_on_character_selected)
+	hud.character_animation_pressed.connect(_on_character_animation_pressed)
 	hud.upgrade_hero_pressed.connect(_on_upgrade_hero_pressed)
 	hud.shop_buy_item.connect(_on_shop_buy_item)
 	hud.claim_daily_reward.connect(_on_claim_daily_reward)
@@ -389,6 +392,7 @@ func _setup_hud() -> void:
 	hud.revive_declined.connect(_on_revive_declined)
 
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
+	hud.call("configure_character_animations", player.call("get_available_animations"), String(player.call("get_current_showcase_animation")))
 	hud.call("configure_settings", quality_mode, difficulty_mode, show_fps, sound_enabled, music_enabled)
 	hud.call("set_world_ready", false, 0, _world_ready_text)
 	PerformanceManager.telemetry_updated.connect(_on_telemetry_updated)
@@ -411,13 +415,21 @@ func _on_character_model_loaded(char_id: String, display_name: String, _model_pa
 		_world_ready_text = "%s Ready • All 3D Models Loaded!" % display_name
 		hud.call("set_world_ready", true, 100, _world_ready_text)
 
+func _on_player_animations_changed(anims: Array[Dictionary], active_anim: String) -> void:
+	if is_instance_valid(hud):
+		hud.call("configure_character_animations", anims, active_anim)
+
+func _on_character_animation_pressed(anim_name: String) -> void:
+	if is_instance_valid(player):
+		player.call("play_showcase_animation", anim_name)
+
 func _on_get_started_pressed() -> void:
 	current_page = GamePage.LOADING
 	_loading_min_timer = 0.0
 	hud.call("show_loading", _world_pct, _world_ready_text)
 
 func _is_valid_hero_id(cid: String) -> bool:
-	return cid == "soldier" or cid == "fantasy_warrior" or cid == "explorer"
+	return cid == "hero_boy" or cid == "soldier" or cid == "fantasy_warrior" or cid == "explorer"
 
 func _sync_powerup_visuals(force: bool = false) -> void:
 	var sh: bool = shield_timer > 0.0
@@ -469,6 +481,7 @@ func _open_home_page() -> void:
 	_sync_powerup_visuals(true)
 	spawner.call("reset_track")
 	spawner.call("set_animations_active", false)
+	hud.call("configure_character_animations", player.call("get_available_animations"), String(player.call("get_current_showcase_animation")))
 	hud.call("show_home", total_coins, total_diamonds, best_score, _world_ready_text)
 
 func _open_mode_select_page() -> void:
@@ -494,6 +507,7 @@ func _open_characters_page() -> void:
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", true)
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
+	hud.call("configure_character_animations", player.call("get_available_animations"), String(player.call("get_current_showcase_animation")))
 	hud.call("show_characters", selected_character_id, total_coins, total_diamonds)
 
 func _open_upgrade_page() -> void:
@@ -533,7 +547,7 @@ func _open_settings_page() -> void:
 	hud.call("show_settings")
 
 func _on_character_selected(char_id: String) -> void:
-	var clean_id: String = char_id if _is_valid_hero_id(char_id) else "soldier"
+	var clean_id: String = char_id if _is_valid_hero_id(char_id) else "hero_boy"
 	selected_character_id = clean_id
 	player.call("select_character", clean_id)
 	_save_data()
@@ -600,7 +614,7 @@ func _on_shop_buy_item(item_id: String, cost: int, currency: String) -> void:
 		return
 
 	if bool(owned_items.get(item_id, false)):
-		if item_id == "char_explorer" or item_id == "char_soldier" or item_id == "char_fantasy_warrior":
+		if item_id == "char_hero_boy" or item_id == "char_explorer" or item_id == "char_soldier" or item_id == "char_fantasy_warrior":
 			_on_character_selected(item_id.replace("char_", ""))
 		elif item_id.begins_with("skin_"):
 			equipped_skin = item_id
@@ -626,7 +640,7 @@ func _on_shop_buy_item(item_id: String, cost: int, currency: String) -> void:
 		equipped_skin = item_id
 	elif item_id.begins_with("weapon_"):
 		equipped_weapon = item_id
-	elif item_id == "char_explorer" or item_id == "char_soldier" or item_id == "char_fantasy_warrior":
+	elif item_id == "char_hero_boy" or item_id == "char_explorer" or item_id == "char_soldier" or item_id == "char_fantasy_warrior":
 		_on_character_selected(item_id.replace("char_", ""))
 	AudioManager.play_level_up()
 	_save_data()
@@ -1129,9 +1143,11 @@ func _load_save_data() -> void:
 		total_runs = maxi(0, _cfg_int(cfg, "stats", "total_runs", 0))
 		player_xp = maxi(0, _cfg_int(cfg, "stats", "player_xp", 120))
 		player_level = maxi(1, _cfg_int(cfg, "stats", "player_level", 1))
-		var loaded_char: String = _cfg_str(cfg, "player", "character_id", "soldier")
-		# Soldier is primary default hero; also allow Fantasy Hero & Explorer!
-		selected_character_id = loaded_char if _is_valid_hero_id(loaded_char) else "soldier"
+		var loaded_char: String = _cfg_str(cfg, "player", "character_id", "hero_boy")
+		# Hero Boy is primary default hero (one-time migration from older default); also allow Soldier, Fantasy Hero & Explorer!
+		selected_character_id = loaded_char if _is_valid_hero_id(loaded_char) else "hero_boy"
+		if not _cfg_bool(cfg, "player", "hero_boy_default_v1", false):
+			selected_character_id = "hero_boy"
 		selected_mode = clampi(_cfg_int(cfg, "player", "selected_mode", 3), 0, 3)
 		upgrade_health_lvl = clampi(_cfg_int(cfg, "upgrades", "health", 1), 1, 10)
 		upgrade_speed_lvl = clampi(_cfg_int(cfg, "upgrades", "speed", 1), 1, 10)
@@ -1154,6 +1170,7 @@ func _load_save_data() -> void:
 					if k_str != "char_werewolf" and bool((legacy_owned as Dictionary)[k_var]):
 						owned_items[k_str] = true
 
+		owned_items["char_hero_boy"] = true
 		owned_items["char_soldier"] = true
 		owned_items["char_fantasy_warrior"] = true
 		owned_items["char_explorer"] = true
@@ -1226,6 +1243,7 @@ func _save_data() -> void:
 	cfg.set_value("stats", "player_xp", player_xp)
 	cfg.set_value("stats", "player_level", player_level)
 	cfg.set_value("player", "character_id", selected_character_id)
+	cfg.set_value("player", "hero_boy_default_v1", true)
 	cfg.set_value("player", "selected_mode", selected_mode)
 	cfg.set_value("upgrades", "health", upgrade_health_lvl)
 	cfg.set_value("upgrades", "speed", upgrade_speed_lvl)

@@ -1,9 +1,11 @@
 extends CharacterBody3D
 
 signal model_loaded(character_id: String, display_name: String, model_path: String)
+signal animations_changed(anims: Array[Dictionary], active_anim: String)
 
 const SEARCH_FOLDERS: Array[String] = [
 	"res://",
+	"res://assets/characters",
 	"res://processed/models",
 	"res://Asset",
 	"res://incoming/models"
@@ -71,7 +73,7 @@ var run_cycle: float = 0.0
 var showcase_yaw: float = 0.0
 var _idle_frame: int = 0
 
-var selected_character_id: String = "soldier"
+var selected_character_id: String = "hero_boy"
 var loaded_model_path: String = "Loading..."
 var character_catalog: Array[Dictionary] = []
 
@@ -84,6 +86,9 @@ var fallback_mesh: MeshInstance3D
 var skeleton: Skeleton3D
 var anim_player: AnimationPlayer
 var _using_baked_anim: bool = false
+var _available_anims: Array[Dictionary] = []
+var current_showcase_anim: String = "run"
+var _active_play_state: String = ""
 
 # Cached skeleton bone indices & rest transforms for real-time procedural skeletal animation
 var _bones: Dictionary = {}
@@ -204,7 +209,16 @@ func _find_model_by_keywords(exact_paths: Array[String], keywords: Array[String]
 func _discover_characters() -> void:
 	character_catalog.clear()
 
-	# 1. MAIN HERO: Soldier (default primary hero!)
+	# 1. PRIMARY MAIN HERO: Hero Boy (11 baked animations: run, jump, dance_01..06, press-up, lift_heavy, cry)
+	var hero_boy_path: String = _find_model_by_keywords(
+		[
+			"res://assets/characters/hero_boy.glb",
+			"res://hero_boy.glb"
+		],
+		["hero_boy", "8cdc2909"]
+	)
+
+	# 2. Soldier
 	var soldier_path: String = _find_model_by_keywords(
 		[
 			"res://soldier character 3d model_Clone1 (1).glb",
@@ -214,7 +228,7 @@ func _discover_characters() -> void:
 		["soldier"]
 	)
 
-	# 2. NEW HERO: Fantasy Warrior (auto-detects fantasy character 3d model_Clone1.glb!)
+	# 3. Fantasy Warrior
 	var fantasy_path: String = _find_model_by_keywords(
 		[
 			"res://fantasy character 3d model_Clone1.glb",
@@ -224,7 +238,7 @@ func _discover_characters() -> void:
 		["fantasy character", "fantasy_character", "fantasy"]
 	)
 
-	# 3. CLASSIC HERO: Explorer
+	# 4. Explorer
 	var explorer_path: String = _find_model_by_keywords(
 		[
 			"res://male explorer 3d model.glb",
@@ -235,9 +249,19 @@ func _discover_characters() -> void:
 	)
 
 	character_catalog.append({
+		"id": "hero_boy",
+		"name": "Hero Boy",
+		"title": "Main Stunt Runner",
+		"path": hero_boy_path,
+		"available": hero_boy_path != "",
+		"height": 1.88,
+		"accent": Color(1.0, 0.36, 0.24)
+	})
+
+	character_catalog.append({
 		"id": "soldier",
 		"name": "Soldier",
-		"title": "Main Commando Hero",
+		"title": "Commando Hero",
 		"path": soldier_path,
 		"available": soldier_path != "",
 		"height": 1.90,
@@ -274,13 +298,13 @@ func _get_character_entry(char_id: String) -> Dictionary:
 	if not character_catalog.is_empty():
 		return character_catalog[0]
 	return {
-		"id": "soldier",
-		"name": "Soldier",
-		"title": "Main Commando Hero",
+		"id": "hero_boy",
+		"name": "Hero Boy",
+		"title": "Main Stunt Runner",
 		"path": "",
 		"available": false,
-		"height": 1.90,
-		"accent": Color(0.28, 0.90, 0.46)
+		"height": 1.88,
+		"accent": Color(1.0, 0.36, 0.24)
 	}
 
 func select_character(char_id: String) -> void:
@@ -302,6 +326,9 @@ func _load_character_entry(entry: Dictionary) -> void:
 	skeleton = null
 	anim_player = null
 	_using_baked_anim = false
+	_available_anims.clear()
+	_active_play_state = ""
+	current_showcase_anim = "run"
 	_bones.clear()
 	_rest_rot.clear()
 	_rest_pos.clear()
@@ -339,6 +366,7 @@ func _load_character_entry(entry: Dictionary) -> void:
 						_cache_humanoid_rig(skeleton)
 					anim_player = _find_animation_player(root3d)
 					if anim_player != null and not anim_player.get_animation_list().is_empty():
+						_rebuild_available_animations()
 						_using_baked_anim = _play_best_run_animation()
 					if anim_player != null and not _using_baked_anim:
 						anim_player.stop()
@@ -346,7 +374,8 @@ func _load_character_entry(entry: Dictionary) -> void:
 						_apply_idle_bones(0.0, 0.0, 1.0)
 					loaded_model_path = path
 					model_loaded.emit(selected_character_id, display_name, path)
-					print("[TempleRun2] Loaded Character [", display_name, "]: ", path, " | Bones mapped: ", _bones.size())
+					animations_changed.emit(_available_anims, current_showcase_anim)
+					print("[TempleRun2] Loaded Character [", display_name, "]: ", path, " | Bones mapped: ", _bones.size(), " | Anims: ", _available_anims.size())
 					return
 				else:
 					root3d.queue_free()
@@ -355,6 +384,7 @@ func _load_character_entry(entry: Dictionary) -> void:
 		fallback_mesh.visible = true
 	loaded_model_path = "Fallback " + display_name
 	model_loaded.emit(selected_character_id, display_name, loaded_model_path)
+	animations_changed.emit(_available_anims, current_showcase_anim)
 
 func _normalize_model_transform(root: Node3D, meshes: Array[MeshInstance3D], target_height: float) -> void:
 	var combined := AABB()
@@ -411,6 +441,65 @@ func _find_animation_player(node: Node) -> AnimationPlayer:
 			return found
 	return null
 
+func _format_anim_label(anim_name: String) -> String:
+	var low: String = anim_name.to_lower()
+	match low:
+		"run": return "▶ RUN"
+		"jump": return "↑ JUMP"
+		"press-up", "press_up": return "⚡ PRESS-UP"
+		"lift_heavy": return "♦ LIFT"
+		"cry": return "♥ CRY"
+		"dance_01": return "★ DANCE 1"
+		"dance_02": return "★ DANCE 2"
+		"dance_03": return "★ DANCE 3"
+		"dance_04": return "★ DANCE 4"
+		"dance_05": return "★ DANCE 5"
+		"dance_06": return "★ DANCE 6"
+		_: return anim_name.replace("_", " ").to_upper()
+
+func _rebuild_available_animations() -> void:
+	_available_anims.clear()
+	if anim_player == null:
+		return
+	var list: PackedStringArray = anim_player.get_animation_list()
+	if list.is_empty():
+		return
+	var preferred_order: Array[String] = [
+		"run", "jump", "dance_01", "dance_02", "dance_03",
+		"dance_04", "dance_05", "dance_06", "press-up", "lift_heavy", "cry"
+	]
+	var added: Dictionary = {}
+	for pname: String in preferred_order:
+		for raw_name: String in list:
+			if raw_name.to_lower() == pname and not added.has(raw_name):
+				added[raw_name] = true
+				_available_anims.append({"id": raw_name, "label": _format_anim_label(raw_name)})
+	for raw_name: String in list:
+		if raw_name.to_lower() == "reset" or raw_name.to_lower().contains("t-pose") or raw_name.to_lower().contains("tpose"):
+			continue
+		if not added.has(raw_name):
+			added[raw_name] = true
+			_available_anims.append({"id": raw_name, "label": _format_anim_label(raw_name)})
+
+func get_available_animations() -> Array[Dictionary]:
+	return _available_anims
+
+func get_current_showcase_animation() -> String:
+	return current_showcase_anim
+
+func play_showcase_animation(anim_name: String) -> void:
+	if anim_player == null or not _using_baked_anim:
+		return
+	if anim_player.has_animation(anim_name):
+		var anim: Animation = anim_player.get_animation(anim_name)
+		if anim != null:
+			anim.loop_mode = Animation.LOOP_LINEAR
+		anim_player.speed_scale = 1.0
+		anim_player.play(anim_name, 0.16)
+		current_showcase_anim = anim_name
+		_active_play_state = "showcase:" + anim_name
+		animations_changed.emit(_available_anims, current_showcase_anim)
+
 func _play_best_run_animation() -> bool:
 	if anim_player == null:
 		return false
@@ -419,13 +508,50 @@ func _play_best_run_animation() -> bool:
 		return false
 	for anim_name: String in list:
 		var low: String = anim_name.to_lower()
-		if low.contains("run") or low.contains("sprint") or low.contains("walk"):
+		if low == "run" or low.contains("run") or low.contains("sprint") or low.contains("walk"):
 			var anim: Animation = anim_player.get_animation(anim_name)
 			if anim != null:
 				anim.loop_mode = Animation.LOOP_LINEAR
+			anim_player.speed_scale = 1.0
 			anim_player.play(anim_name)
+			current_showcase_anim = anim_name
+			_active_play_state = "run"
 			return true
 	return false
+
+func _play_baked_state(state_key: String, candidates: Array[String], loop: bool, speed: float = 1.0, blend_sec: float = 0.14, seek_pos: float = -1.0) -> bool:
+	if anim_player == null or not _using_baked_anim:
+		return false
+	anim_player.speed_scale = speed
+	if _active_play_state == state_key:
+		return true
+	var list: PackedStringArray = anim_player.get_animation_list()
+	var chosen: String = ""
+	for cand: String in candidates:
+		for raw: String in list:
+			if raw.to_lower() == cand:
+				chosen = raw
+				break
+		if chosen != "":
+			break
+	if chosen == "":
+		for cand: String in candidates:
+			for raw: String in list:
+				if raw.to_lower().contains(cand):
+					chosen = raw
+					break
+			if chosen != "":
+				break
+	if chosen == "":
+		return false
+	var anim: Animation = anim_player.get_animation(chosen)
+	if anim != null:
+		anim.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+	anim_player.play(chosen, blend_sec)
+	if seek_pos >= 0.0:
+		anim_player.seek(seek_pos, true)
+	_active_play_state = state_key
+	return true
 
 func _cache_humanoid_rig(skel: Skeleton3D) -> void:
 	_bones.clear()
@@ -1021,6 +1147,9 @@ func reset_player() -> void:
 		skeleton.reset_bone_poses()
 		if not _using_baked_anim:
 			_apply_idle_bones(0.0, 0.0, 1.0)
+	if _using_baked_anim and anim_player != null:
+		_active_play_state = ""
+		play_showcase_animation(current_showcase_anim)
 
 func revive_player(speed: float) -> void:
 	is_crashed = false
@@ -1034,6 +1163,9 @@ func revive_player(speed: float) -> void:
 	_set_collider_slide(false)
 	model_pivot.position = Vector3.ZERO
 	model_pivot.rotation = Vector3.ZERO
+	_active_play_state = ""
+	if _using_baked_anim:
+		_play_baked_state("run", ["run", "sprint", "walk"], true, clampf(speed / 23.0, 1.0, 1.75), 0.10)
 	_shield_burst_timer = 0.55
 	_spawn_dust_burst(6)
 
@@ -1050,6 +1182,7 @@ func trigger_crash() -> void:
 	is_sliding = false
 	crash_timer = 0.0
 	velocity = Vector3(0.0, 5.0, 0.0)
+	_active_play_state = ""
 	_spawn_dust_burst(4)
 
 func _set_collider_slide(sliding: bool) -> void:
@@ -1245,7 +1378,11 @@ func _animate_idle(dt: float) -> void:
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, 0.0, blend)
 
-	if skeleton == null or _using_baked_anim:
+	if _using_baked_anim and anim_player != null:
+		if not _active_play_state.begins_with("showcase:") or anim_player.current_animation != current_showcase_anim:
+			play_showcase_animation(current_showcase_anim)
+		return
+	if skeleton == null:
 		return
 	_idle_frame += 1
 	if _idle_frame % 2 != 0:
@@ -1262,14 +1399,21 @@ func _animate_sprint(dt: float, blend: float) -> void:
 	if (prev_sin < 0.0 and s >= 0.0) or (prev_sin > 0.0 and s <= 0.0):
 		_spawn_dust_burst(1)
 
-	var bounce: float = absf(s) * 0.10 - 0.035
-	model_pivot.position.y = lerpf(model_pivot.position.y, bounce, blend)
 	var bank_z: float = clampf(-velocity.x * 0.020, -0.24, 0.24)
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, bank_z, blend)
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
 	model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, 0.0, blend)
 
-	if skeleton == null or _using_baked_anim:
+	if _using_baked_anim:
+		model_pivot.position.y = lerpf(model_pivot.position.y, 0.0, blend)
+		var run_spd: float = clampf(current_run_speed / 23.0, 1.0, 1.75)
+		_play_baked_state("run", ["run", "sprint", "walk"], true, run_spd, 0.14)
+		return
+
+	var bounce: float = absf(s) * 0.10 - 0.035
+	model_pivot.position.y = lerpf(model_pivot.position.y, bounce, blend)
+
+	if skeleton == null:
 		return
 
 	_rotate_bone_char_space("hip", 0.08, -s * 0.12, s * 0.05, blend)
@@ -1307,13 +1451,18 @@ func _animate_sprint(dt: float, blend: float) -> void:
 	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, r_elbow_bend, blend)
 
 func _animate_jump(_dt: float, blend: float) -> void:
-	model_pivot.position.y = lerpf(model_pivot.position.y, 0.05, blend)
 	var bank_z: float = clampf(-velocity.x * 0.02, -0.25, 0.25)
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, bank_z, blend)
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.08 if velocity.y > 0.0 else -0.08, blend)
 	model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, 0.0, blend)
 
-	if skeleton == null or _using_baked_anim:
+	if _using_baked_anim:
+		model_pivot.position.y = lerpf(model_pivot.position.y, 0.0, blend)
+		_play_baked_state("jump", ["jump"], true, 1.55, 0.08, 0.04)
+		return
+
+	model_pivot.position.y = lerpf(model_pivot.position.y, 0.05, blend)
+	if skeleton == null:
 		return
 	var rise: float = clampf(velocity.y / JUMP_VELOCITY, -1.0, 1.0)
 	_rotate_bone_char_space("hip", 0.10, 0.0, 0.0, blend)
@@ -1337,12 +1486,18 @@ func _animate_jump(_dt: float, blend: float) -> void:
 	_rotate_bone_axis_char_space("r_forearm", _r_elbow_axis, 1.08, blend)
 
 func _animate_slide(_dt: float, blend: float) -> void:
-	model_pivot.position.y = lerpf(model_pivot.position.y, -0.58, blend)
-	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, clampf(-velocity.x * 0.015, -0.18, 0.18), blend)
 	model_pivot.rotation.y = lerp_angle(model_pivot.rotation.y, 0.0, blend)
 
-	if skeleton == null or _using_baked_anim:
+	if _using_baked_anim:
+		model_pivot.position.y = lerpf(model_pivot.position.y, -0.36, blend)
+		model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.92, blend)
+		_play_baked_state("slide", ["slide", "run", "sprint"], true, 0.28, 0.10)
+		return
+
+	model_pivot.position.y = lerpf(model_pivot.position.y, -0.58, blend)
+	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
+	if skeleton == null:
 		return
 	_rotate_bone_char_space("hip", -0.78, 0.18, 0.0, blend)
 	_rotate_bone_char_space("waist", -0.18, 0.0, 0.0, blend)
@@ -1364,6 +1519,12 @@ func _animate_slide(_dt: float, blend: float) -> void:
 func _animate_crash(dt: float) -> void:
 	var t: float = clampf(crash_timer * 3.8, 0.0, 1.0)
 	var blend: float = clampf(dt * 14.0, 0.0, 1.0)
+	if _using_baked_anim:
+		if _play_baked_state("crash", ["cry", "press-up"], true, 1.0, 0.12):
+			model_pivot.position.y = lerpf(model_pivot.position.y, 0.0, blend)
+			model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 0.0, blend)
+			model_pivot.rotation.z = lerpf(model_pivot.rotation.z, 0.0, blend)
+			return
 	model_pivot.position.y = lerpf(model_pivot.position.y, -0.62 * t, blend)
 	model_pivot.rotation.x = lerpf(model_pivot.rotation.x, 1.25 * t, blend)
 	if skeleton == null or _using_baked_anim:

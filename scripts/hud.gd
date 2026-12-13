@@ -12,6 +12,7 @@ signal open_more_pressed
 signal open_settings_pressed
 signal back_to_home_pressed
 signal character_selected(char_id: String)
+signal character_animation_pressed(anim_name: String)
 signal upgrade_hero_pressed(stat_key: String)
 signal shop_buy_item(item_id: String, cost: int, currency: String)
 signal claim_daily_reward
@@ -62,6 +63,8 @@ var home_diamonds_label: Label
 var home_best_label: Label
 var home_status_label: Label
 var home_play_btn: Button
+var home_anim_bar: PanelContainer
+var home_anim_row: HBoxContainer
 var _world_ready: bool = false
 var _load_pct: int = 0
 
@@ -72,15 +75,21 @@ var _selected_mode_id: int = 0
 var mode_coins_label: Label
 var mode_diamonds_label: Label
 
-# Character select widgets (Soldier = Main Hero, Fantasy Hero, Explorer!)
+# Character select widgets (Hero Boy = Main Stunt Hero + Soldier + Fantasy Hero + Explorer!)
 var char_name_label: Label
 var char_sub_label: Label
 var char_coins_label: Label
 var char_diamonds_label: Label
+var char_anim_bar: PanelContainer
+var char_anim_row: HBoxContainer
 var _char_buttons: Dictionary = {}
 var _char_catalog: Array[Dictionary] = []
-var _char_order: Array[String] = ["soldier", "fantasy_warrior", "explorer"]
-var _selected_char_id: String = "soldier"
+var _char_order: Array[String] = ["hero_boy", "soldier", "fantasy_warrior", "explorer"]
+var _selected_char_id: String = "hero_boy"
+var _anim_catalog: Array[Dictionary] = []
+var _active_anim_name: String = "run"
+var _anim_buttons_home: Dictionary = {}
+var _anim_buttons_char: Dictionary = {}
 
 # Upgrade widgets
 var upg_coins_label: Label
@@ -102,7 +111,7 @@ var _shop_active_tab: int = 0
 var _shop_owned: Dictionary = {}
 var _shop_eq_skin: String = "skin_classic"
 var _shop_eq_weapon: String = "weapon_none"
-var _shop_eq_char: String = "soldier"
+var _shop_eq_char: String = "hero_boy"
 
 # Profile & Leaderboard widgets
 var prof_name_label: Label
@@ -363,7 +372,7 @@ func _build_welcome_page(parent: Control) -> void:
 	welcome_load_bar.value = 8.0
 	v.add_child(welcome_load_bar)
 
-	welcome_status_label = _make_label("Preparing 3D Soldier, World & Music • Please Wait...", 14, Color(1.0, 0.92, 0.64), HORIZONTAL_ALIGNMENT_CENTER)
+	welcome_status_label = _make_label("Preparing 3D Hero, World & Music • Please Wait...", 14, Color(1.0, 0.92, 0.64), HORIZONTAL_ALIGNMENT_CENTER)
 	v.add_child(welcome_status_label)
 
 # ---------------------------------------------------------------------------
@@ -535,6 +544,16 @@ func _build_home_page(parent: Control) -> void:
 		open_more_pressed.emit()
 	)
 	right_menu.add_child(more_btn)
+
+	# Scrollable Animation Action Bar directly below the 3D Hero on Home Screen!
+	home_anim_bar = _make_anim_strip_panel(true)
+	home_anim_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	home_anim_bar.offset_left = 16
+	home_anim_bar.offset_right = -16
+	home_anim_bar.offset_top = -172
+	home_anim_bar.offset_bottom = -114
+	home_anim_bar.visible = false
+	page_home.add_child(home_anim_bar)
 
 	# Bottom Quick-Navigation Bar (HEROES | UPGRADE | PROFILE)
 	var bottom_dock := PanelContainer.new()
@@ -773,40 +792,51 @@ func _build_characters_page(parent: Control) -> void:
 	)
 	page_characters.add_child(next_btn)
 
-	# Bottom Hero Nameplate + 2 Sleek Hero Cards + Upgrade & Play
+	# Scrollable Animation Action Bar directly below the 3D Hero on Pedestal!
+	char_anim_bar = _make_anim_strip_panel(false)
+	char_anim_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	char_anim_bar.offset_left = 18
+	char_anim_bar.offset_right = -18
+	char_anim_bar.offset_top = -372
+	char_anim_bar.offset_bottom = -314
+	char_anim_bar.visible = false
+	page_characters.add_child(char_anim_bar)
+
+	# Bottom Hero Nameplate + 4 Sleek Hero Cards + Upgrade & Play
 	var dock := PanelContainer.new()
 	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	dock.offset_left = 18
 	dock.offset_right = -18
-	dock.offset_top = -326
+	dock.offset_top = -308
 	dock.offset_bottom = -26
-	dock.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.92), Color(1.0, 0.80, 0.22), 26, 3, 18, true))
+	dock.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.08, 0.16, 0.92), Color(1.0, 0.80, 0.22), 26, 3, 16, true))
 	page_characters.add_child(dock)
 
 	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 12)
+	dv.add_theme_constant_override("separation", 10)
 	dock.add_child(dv)
 
-	char_name_label = _make_label("SOLDIER", 32, Color(1.0, 0.86, 0.28), HORIZONTAL_ALIGNMENT_CENTER)
+	char_name_label = _make_label("HERO BOY", 28, Color(1.0, 0.86, 0.28), HORIZONTAL_ALIGNMENT_CENTER)
 	dv.add_child(char_name_label)
-	char_sub_label = _make_label("Main Commando Hero • 3D Rigged Hero", 16, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_CENTER)
+	char_sub_label = _make_label("Main Stunt Runner • 3D Rigged Model", 15, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_CENTER)
 	dv.add_child(char_sub_label)
 
 	var cards_row := HBoxContainer.new()
-	cards_row.add_theme_constant_override("separation", 8)
+	cards_row.add_theme_constant_override("separation", 6)
 	dv.add_child(cards_row)
 
 	for item: Dictionary in [
-		{"id": "soldier", "label": "SOLDIER\nMain Hero"},
-		{"id": "fantasy_warrior", "label": "FANTASY\nMythic Hero"},
-		{"id": "explorer", "label": "EXPLORER\nAdventurer"}
+		{"id": "hero_boy", "label": "HERO BOY\nMain"},
+		{"id": "soldier", "label": "SOLDIER\nHero"},
+		{"id": "fantasy_warrior", "label": "FANTASY\nMythic"},
+		{"id": "explorer", "label": "EXPLORER\nScout"}
 	]:
 		var cid: String = String(item["id"])
 		var btn := Button.new()
 		btn.text = String(item["label"])
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 86)
-		_style_button(btn, Color(0.10, 0.14, 0.22), Color(0.45, 0.54, 0.68), Color.WHITE, 16, 16)
+		btn.custom_minimum_size = Vector2(0, 76)
+		_style_button(btn, Color(0.10, 0.14, 0.22), Color(0.45, 0.54, 0.68), Color.WHITE, 14, 15)
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_click()
 			_selected_char_id = cid
@@ -823,7 +853,7 @@ func _build_characters_page(parent: Control) -> void:
 	var upg_btn := Button.new()
 	upg_btn.text = "▲ UPGRADE"
 	upg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	upg_btn.custom_minimum_size = Vector2(0, 62)
+	upg_btn.custom_minimum_size = Vector2(0, 58)
 	_style_button(upg_btn, Color(0.14, 0.52, 0.92), Color(0.56, 0.88, 1.0), Color.WHITE, 20, 16)
 	upg_btn.pressed.connect(func() -> void:
 		AudioManager.play_click()
@@ -834,7 +864,7 @@ func _build_characters_page(parent: Control) -> void:
 	var play_btn := Button.new()
 	play_btn.text = "▶ PLAY"
 	play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	play_btn.custom_minimum_size = Vector2(0, 62)
+	play_btn.custom_minimum_size = Vector2(0, 58)
 	_style_button(play_btn, Color(0.12, 0.74, 0.26), Color(0.62, 1.0, 0.56), Color.WHITE, 22, 16)
 	play_btn.pressed.connect(func() -> void:
 		if not _world_ready:
@@ -843,6 +873,33 @@ func _build_characters_page(parent: Control) -> void:
 		play_pressed.emit()
 	)
 	acts.add_child(play_btn)
+
+func _make_anim_strip_panel(is_home: bool) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _make_style(Color(0.05, 0.09, 0.18, 0.92), Color(0.38, 0.88, 1.0, 0.86), 18, 2, 6, true))
+	var row_wrap := HBoxContainer.new()
+	row_wrap.add_theme_constant_override("separation", 6)
+	panel.add_child(row_wrap)
+
+	row_wrap.add_child(_make_badge_chip("ACTIONS", Color(0.12, 0.24, 0.42), Color(0.42, 0.90, 1.0), Color(0.84, 0.96, 1.0), 74.0, 40.0, 11))
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	row_wrap.add_child(scroll)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	btn_row.add_theme_constant_override("separation", 7)
+	scroll.add_child(btn_row)
+
+	if is_home:
+		home_anim_row = btn_row
+	else:
+		char_anim_row = btn_row
+	return panel
 
 func _cycle_character(step: int) -> void:
 	var idx: int = _char_order.find(_selected_char_id)
@@ -1035,10 +1092,10 @@ func _get_shop_items_for_tab(tab_idx: int) -> Array[Dictionary]:
 	match tab_idx:
 		0:
 			return [
-				{"id": "char_soldier", "tag": "MAIN", "name": "Tactical Soldier", "desc": "Primary Commando Hero", "cost": 0, "curr": "coins"},
+				{"id": "char_hero_boy", "tag": "MAIN", "name": "Hero Boy", "desc": "11-Anim Stunt Runner", "cost": 0, "curr": "coins"},
+				{"id": "char_soldier", "tag": "HERO", "name": "Tactical Soldier", "desc": "Commando Runner", "cost": 0, "curr": "coins"},
 				{"id": "char_fantasy_warrior", "tag": "NEW", "name": "Fantasy Hero", "desc": "Mythic 3D Warrior", "cost": 0, "curr": "coins"},
-				{"id": "char_explorer", "tag": "HERO", "name": "Explorer Hero", "desc": "Classic Temple Adventurer", "cost": 0, "curr": "coins"},
-				{"id": "char_gold_hero", "tag": "VIP", "name": "Royal Champion", "desc": "Golden Crown Title Badge", "cost": 35, "curr": "diamonds"}
+				{"id": "char_explorer", "tag": "HERO", "name": "Explorer Hero", "desc": "Classic Temple Adventurer", "cost": 0, "curr": "coins"}
 			]
 		1:
 			return [
@@ -1831,19 +1888,67 @@ func show_mode_select(active_mode: int, coins: int, diamonds: int, active_diff: 
 	page_mode_select.visible = true
 
 func _is_valid_char(cid: String) -> bool:
-	return cid == "soldier" or cid == "fantasy_warrior" or cid == "explorer"
+	return cid == "hero_boy" or cid == "soldier" or cid == "fantasy_warrior" or cid == "explorer"
 
 func configure_catalog(catalog: Array[Dictionary], active_id: String) -> void:
 	_char_catalog = catalog
-	_selected_char_id = active_id if _is_valid_char(active_id) else "soldier"
+	_selected_char_id = active_id if _is_valid_char(active_id) else "hero_boy"
 	_refresh_character_buttons()
+
+func configure_character_animations(anims: Array[Dictionary], active_anim: String) -> void:
+	_anim_catalog = anims
+	_active_anim_name = active_anim
+	var has_anims: bool = not _anim_catalog.is_empty()
+	if is_instance_valid(home_anim_bar):
+		home_anim_bar.visible = has_anims
+	if is_instance_valid(char_anim_bar):
+		char_anim_bar.visible = has_anims
+	_rebuild_anim_strip(home_anim_row, _anim_buttons_home)
+	_rebuild_anim_strip(char_anim_row, _anim_buttons_char)
+	_refresh_anim_strip_styles()
+
+func _rebuild_anim_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
+	btn_map.clear()
+	if not is_instance_valid(row):
+		return
+	for ch: Node in row.get_children():
+		row.remove_child(ch)
+		ch.queue_free()
+	for entry: Dictionary in _anim_catalog:
+		var anim_id: String = String(entry["id"])
+		var label_txt: String = String(entry["label"])
+		var btn := Button.new()
+		btn.text = label_txt
+		btn.custom_minimum_size = Vector2(96, 42)
+		btn.mouse_filter = Control.MOUSE_FILTER_PASS
+		btn.pressed.connect(func() -> void:
+			AudioManager.play_click()
+			_active_anim_name = anim_id
+			_refresh_anim_strip_styles()
+			character_animation_pressed.emit(anim_id)
+		)
+		row.add_child(btn)
+		btn_map[anim_id] = btn
+
+func _refresh_anim_strip_styles() -> void:
+	for btn_map: Dictionary in [_anim_buttons_home, _anim_buttons_char]:
+		for key_var: Variant in btn_map.keys():
+			var anim_id: String = String(key_var)
+			var btn: Button = btn_map[anim_id]
+			if not is_instance_valid(btn):
+				continue
+			if anim_id == _active_anim_name:
+				_style_button(btn, Color(0.92, 0.42, 0.10), Color(1.0, 0.90, 0.36), Color.WHITE, 14, 13)
+			else:
+				_style_button(btn, Color(0.10, 0.16, 0.28), Color(0.38, 0.64, 0.92), Color(0.88, 0.94, 1.0), 13, 13)
 
 func show_characters(active_id: String, coins: int, diamonds: int) -> void:
 	_hide_all_pages()
-	_selected_char_id = active_id if _is_valid_char(active_id) else "soldier"
+	_selected_char_id = active_id if _is_valid_char(active_id) else "hero_boy"
 	char_coins_label.text = "★ %d" % coins
 	char_diamonds_label.text = "♦ %d" % diamonds
 	_refresh_character_buttons()
+	_refresh_anim_strip_styles()
 	page_characters.visible = true
 
 func show_upgrade(hero_name: String, h_lvl: int, s_lvl: int, d_lvl: int, coins: int, _diamonds: int) -> void:
@@ -2012,11 +2117,11 @@ func _refresh_character_buttons() -> void:
 		var is_sel: bool = (cid == _selected_char_id)
 		if _char_buttons.has(cid):
 			var btn: Button = _char_buttons[cid]
-			btn.text = "%s\n%s" % [cname.to_upper(), ("★ SELECTED" if is_sel else ("READY" if avail else "CLASSIC"))]
+			btn.text = "%s\n%s" % [cname.to_upper(), ("★ ON" if is_sel else ("READY" if avail else "CLASSIC"))]
 			if is_sel:
-				_style_button(btn, Color(0.30, 0.21, 0.05), Color(1.0, 0.86, 0.22), Color(1.0, 0.96, 0.60), 16, 16)
+				_style_button(btn, Color(0.30, 0.21, 0.05), Color(1.0, 0.86, 0.22), Color(1.0, 0.96, 0.60), 14, 15)
 			else:
-				_style_button(btn, Color(0.09, 0.13, 0.22), Color(0.38, 0.48, 0.62), Color(0.88, 0.92, 0.98), 15, 16)
+				_style_button(btn, Color(0.09, 0.13, 0.22), Color(0.38, 0.48, 0.62), Color(0.88, 0.92, 0.98), 13, 15)
 		if is_sel:
 			char_name_label.text = cname.to_upper()
 			char_sub_label.text = "%s • %s" % [ctitle, ("3D Rigged Model" if avail else "Classic Runner")]
