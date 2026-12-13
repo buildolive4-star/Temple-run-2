@@ -237,14 +237,129 @@ def bake_snow_ground(sz: int = 256) -> None:
     write_png_rgba(OUT_DIR / "snow_ground_albedo.png", sz, sz, pixels)
 
 
+def bake_ice_road(sz: int = 512) -> None:
+    albedo = bytearray(sz * sz * 4)
+    normal = bytearray(sz * sz * 4)
+    heights = [0.0] * (sz * sz)
+
+    rows = 8
+    cols = 4
+    row_h = sz / rows
+    col_w = sz / cols
+
+    for y in range(sz):
+        row_idx = int(y // row_h)
+        row_ly = y - row_idx * row_h
+        row_off = (col_w * 0.5) if (row_idx % 2 == 1) else 0.0
+        dy_edge = min(row_ly, row_h - row_ly)
+
+        for x in range(sz):
+            sx = (x + row_off) % sz
+            col_idx = int(sx // col_w)
+            col_lx = sx - col_idx * col_w
+            dx_edge = min(col_lx, col_w - col_lx)
+            edge_d = min(dx_edge, dy_edge)
+
+            tile_var = hash2(col_idx + 31, row_idx + 47)
+            g_fine = hash2(x >> 1, y >> 1)
+            g_med = hash2(x >> 3, y >> 3)
+
+            # Vibrant sapphire-cyan crystal ice blocks with frosted highlights
+            shimmer = 0.5 + 0.5 * math.sin((col_lx * 0.10) + (row_ly * 0.08) + tile_var * 4.0)
+            h_val = 0.78 + (tile_var - 0.5) * 0.08 + (g_med - 0.5) * 0.06 + (g_fine - 0.5) * 0.03
+            r = 0.14 + tile_var * 0.10 + shimmer * 0.08 + (g_med - 0.5) * 0.04
+            g = 0.56 + tile_var * 0.14 + shimmer * 0.12 + (g_med - 0.5) * 0.05
+            b = 0.90 + tile_var * 0.08 + shimmer * 0.06
+
+            if edge_d < 4.5:
+                t = edge_d / 4.5
+                h_val = 0.25 + (h_val - 0.25) * t
+                # Frosted pale-ice mortar seams
+                fr, fg, fb = 0.68, 0.90, 1.00
+                r = fr + (r - fr) * t
+                g = fg + (g - fg) * t
+                b = fb + (b - fb) * t
+            elif edge_d < 9.5:
+                bevel = (1.0 - (edge_d - 4.5) / 5.0) * 0.14
+                r += bevel * 0.85
+                g += bevel * 0.95
+                b += bevel
+                h_val += 0.08
+
+            # Crisp white snow dusting near outer edges of road
+            u_norm = x / sz
+            edge_snow = max(0.0, (0.11 - min(u_norm, 1.0 - u_norm)) / 0.11)
+            snow_amt = max(0.0, min(0.65, edge_snow * (0.5 + g_med * 0.6)))
+            if snow_amt > 0.04:
+                r = r + (0.90 - r) * snow_amt
+                g = g + (0.96 - g) * snow_amt
+                b = b + (1.00 - b) * snow_amt
+
+            idx = y * sz + x
+            heights[idx] = max(0.0, min(1.0, h_val))
+            p = idx * 4
+            albedo[p] = clamp_byte(r)
+            albedo[p + 1] = clamp_byte(g)
+            albedo[p + 2] = clamp_byte(b)
+            albedo[p + 3] = 255
+
+    strength = 2.8
+    for y in range(sz):
+        ym = (y - 1) % sz
+        yp = (y + 1) % sz
+        row_off = y * sz
+        ym_off = ym * sz
+        yp_off = yp * sz
+        for x in range(sz):
+            xm = (x - 1) % sz
+            xp = (x + 1) % sz
+            dx = (heights[row_off + xp] - heights[row_off + xm]) * strength
+            dy = (heights[yp_off + x] - heights[ym_off + x]) * strength
+            inv_len = 1.0 / math.sqrt(dx * dx + dy * dy + 1.0)
+            p = (row_off + x) * 4
+            normal[p] = clamp_byte((-dx * inv_len) * 0.5 + 0.5)
+            normal[p + 1] = clamp_byte((-dy * inv_len) * 0.5 + 0.5)
+            normal[p + 2] = clamp_byte(inv_len * 0.5 + 0.5)
+            normal[p + 3] = 255
+
+    write_png_rgba(OUT_DIR / "ice_road_albedo.png", sz, sz, albedo)
+    write_png_rgba(OUT_DIR / "ice_road_normal.png", sz, sz, normal)
+
+
+def bake_ice_trim(sz: int = 256) -> None:
+    pixels = bytearray(sz * sz * 4)
+    for y in range(sz):
+        for x in range(sz):
+            grain = hash2(x >> 2, y >> 2)
+            block_line = (y % 64 < 4) or ((x + (y // 64) * 64) % 128 < 4)
+            snow_cap = y < 44
+            r = 0.24 + (grain - 0.5) * 0.08
+            g = 0.64 + (grain - 0.5) * 0.09
+            b = 0.94 + (grain - 0.5) * 0.05
+            if snow_cap:
+                r, g, b = 0.88 + grain * 0.08, 0.95 + grain * 0.04, 1.0
+            elif block_line:
+                r *= 0.62
+                g *= 0.72
+                b *= 0.88
+            p = (y * sz + x) * 4
+            pixels[p] = clamp_byte(r)
+            pixels[p + 1] = clamp_byte(g)
+            pixels[p + 2] = clamp_byte(b)
+            pixels[p + 3] = 255
+    write_png_rgba(OUT_DIR / "ice_trim_albedo.png", sz, sz, pixels)
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     bake_temple_stone(512)
     bake_carved_trim(256)
     bake_jungle_ground(256)
     bake_snow_ground(256)
+    bake_ice_road(512)
+    bake_ice_trim(256)
     bake_blob_shadow(64)
-    print(f"[BakeTextures] Baked 6 HD PNG textures into {OUT_DIR}")
+    print(f"[BakeTextures] Baked 9 HD PNG textures into {OUT_DIR}")
 
 
 if __name__ == "__main__":

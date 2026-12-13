@@ -35,7 +35,7 @@ const REVIVE_POOL_SIZE: int = 1
 const ICE_ARCH_POOL_SIZE: int = 3
 const ICE_HURDLE_POOL_SIZE: int = 3
 const ICE_CRYSTAL_POOL_SIZE: int = 3
-const ICE_PINE_POOL_SIZE: int = 2
+const ICE_PINE_POOL_SIZE: int = 4
 const ICE_DRAGON_POOL_SIZE: int = 2
 const COIN_POOL_SIZE: int = 24
 
@@ -131,6 +131,8 @@ var mat_revive_glow: StandardMaterial3D
 var mat_goblin_skin: StandardMaterial3D
 var mat_goblin_ring: StandardMaterial3D
 var mat_snow_bank: StandardMaterial3D
+var mat_ice_road: StandardMaterial3D
+var mat_ice_trim: StandardMaterial3D
 var mat_ice_base: StandardMaterial3D
 var mat_ice_lane: StandardMaterial3D
 var mat_ice_dragon_ring: StandardMaterial3D
@@ -203,6 +205,8 @@ func set_quality_mode(mode: int) -> void:
 		_: _scenery_vis_range = 92.0
 	if mat_stone_floor != null:
 		mat_stone_floor.normal_enabled = (quality_mode >= 2 and mat_stone_floor.normal_texture != null)
+	if mat_ice_road != null:
+		mat_ice_road.normal_enabled = (quality_mode >= 2 and mat_ice_road.normal_texture != null)
 	for mi: MeshInstance3D in scenery_meshes:
 		if is_instance_valid(mi):
 			mi.visibility_range_end = _scenery_vis_range
@@ -516,13 +520,40 @@ func _create_materials() -> void:
 	mat_snow_bank.uv1_scale = Vector3(5.0, 4.0, 1.0)
 	mat_snow_bank.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
+	var ice_road_albedo: Texture2D = _load_tex_safe("res://assets/textures/ice_road_albedo.png")
+	var ice_road_normal: Texture2D = _load_tex_safe("res://assets/textures/ice_road_normal.png")
+	var ice_trim_albedo: Texture2D = _load_tex_safe("res://assets/textures/ice_trim_albedo.png")
+
+	mat_ice_road = StandardMaterial3D.new()
+	if ice_road_albedo != null:
+		mat_ice_road.albedo_texture = ice_road_albedo
+	else:
+		mat_ice_road.albedo_color = Color(0.28, 0.72, 0.98)
+	if ice_road_normal != null:
+		mat_ice_road.normal_texture = ice_road_normal
+		mat_ice_road.normal_scale = 0.85
+		mat_ice_road.normal_enabled = false
+	mat_ice_road.roughness = 0.34
+	mat_ice_road.metallic = 0.08
+	mat_ice_road.uv1_scale = Vector3(1.5, 3.0, 1.0)
+	mat_ice_road.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+	mat_ice_trim = StandardMaterial3D.new()
+	if ice_trim_albedo != null:
+		mat_ice_trim.albedo_texture = ice_trim_albedo
+	else:
+		mat_ice_trim.albedo_color = Color(0.46, 0.80, 0.98)
+	mat_ice_trim.roughness = 0.42
+	mat_ice_trim.uv1_scale = Vector3(1.0, 2.0, 1.0)
+	mat_ice_trim.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
 	mat_ice_base = StandardMaterial3D.new()
-	mat_ice_base.albedo_color = Color(0.22, 0.56, 0.86)
-	mat_ice_base.roughness = 0.25
-	mat_ice_base.metallic = 0.15
+	mat_ice_base.albedo_color = Color(0.32, 0.68, 0.94)
+	mat_ice_base.roughness = 0.30
+	mat_ice_base.metallic = 0.12
 
 	mat_ice_lane = StandardMaterial3D.new()
-	mat_ice_lane.albedo_color = Color(0.38, 0.94, 1.0)
+	mat_ice_lane.albedo_color = Color(0.46, 0.96, 1.0)
 	mat_ice_lane.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	mat_ice_dragon_ring = StandardMaterial3D.new()
@@ -969,7 +1000,7 @@ func _upgrade_coin_multimesh_with_glb() -> void:
 	)
 	if coin_path == "":
 		return
-	var coin_meshes: Array[Dictionary] = _extract_normalized_meshes(coin_path, 0.88, true, false)
+	var coin_meshes: Array[Dictionary] = _extract_normalized_meshes(coin_path, 0.72, true, false)
 	if coin_meshes.is_empty():
 		return
 	var md: Dictionary = coin_meshes[0]
@@ -1815,81 +1846,43 @@ func _animate_active_crystals(t: float) -> void:
 						skel.set_bone_pose_rotation(bi, (rest_q * q_delta).normalized())
 
 # ---------------------------------------------------------------------------
-# 10B. ICE KINGDOM WORLD BUILDERS (Ice Path, Ice Gates, Trees, Crystals & Dragons)
+# 10B. ICE KINGDOM WORLD BUILDERS (Seamless Crystal Ice Road, Gates, Trees & Dragons)
 # ---------------------------------------------------------------------------
-func _extract_raw_meshes(model_path: String) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	if model_path == "" or not ResourceLoader.exists(model_path):
-		return result
-	var res: Resource = load(model_path)
-	if not (res is PackedScene):
-		return result
-	var inst: Node = (res as PackedScene).instantiate()
-	if not (inst is Node3D):
-		return result
-	var root3d: Node3D = inst as Node3D
-	var meshes: Array[MeshInstance3D] = []
-	_collect_meshes(root3d, meshes)
-	for m: MeshInstance3D in meshes:
-		if m.mesh == null:
-			continue
-		_optimize_mesh_materials_mobile(m, false)
-		var override_mat: Material = m.material_override
-		if override_mat == null and m.mesh.get_surface_count() == 1:
-			override_mat = m.get_surface_override_material(0)
-		result.append({
-			"mesh": m.mesh,
-			"mat": override_mat,
-			"local_xf": _compute_relative_transform(m, root3d)
-		})
-	root3d.queue_free()
-	return result
-
 func _setup_ice_world_segments_and_gates() -> void:
-	var ice_path_meshes: Array[Dictionary] = _extract_raw_meshes("res://assets/ice_world/ice_path_3d_model.glb")
-	var pine_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_pine_tree_3d_model.glb", 10.2, false, false)
-	var ice_tree_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_ice_tree_3d_model.glb", 8.6, false, false)
+	var pine_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_pine_tree_3d_model.glb", 11.2, false, false)
+	var ice_tree_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_ice_tree_3d_model.glb", 10.4, false, false)
 
 	for si: int in range(_ice_seg_holders.size()):
 		var ih: Node3D = _ice_seg_holders[si]
-		# Snowy terrain banks + frozen lane lines + solid ice sub-deck
+		# 100% Flat, Seamless Crystal Ice Road + Glowing Lane Guides + Snowy Banks + Frosted Curbs & Pillars
+		ih.add_child(_make_mesh(mesh_road, mat_ice_road, Vector3(0.0, -0.40, 0.0)))
+		ih.add_child(_make_mesh(_seg_gold_inlays, mat_ice_lane, Vector3(0.0, 0.004, 0.0)))
+		ih.add_child(_make_mesh(_seg_moss_both, mat_ice_base, Vector3.ZERO))
 		ih.add_child(_make_mesh(_seg_banks_both, mat_snow_bank, Vector3.ZERO))
-		ih.add_child(_make_mesh(_seg_gold_inlays, mat_ice_lane, Vector3(0.0, 0.008, 0.0)))
-		var sub_deck := _make_mesh(mesh_road, mat_ice_base, Vector3(0.0, -0.44, 0.0))
-		ih.add_child(sub_deck)
-
-		# Two tiled real 3D Ice Path chunks per 24m segment (pitched -38 deg flat at Y=0.0)
-		if not ice_path_meshes.is_empty():
-			for z_off: float in [-6.0, 6.0]:
-				var scale_node := Node3D.new()
-				scale_node.position = Vector3(0.0, -0.02, z_off)
-				scale_node.scale = Vector3(28.8, 9.5, 9.55)
-				var pitch_node := Node3D.new()
-				pitch_node.rotation_degrees.x = -38.0
-				pitch_node.position = Vector3(0.0, -0.320, 0.246)
-				_attach_mesh_entries(pitch_node, ice_path_meshes, 115.0)
-				scale_node.add_child(pitch_node)
-				ih.add_child(scale_node)
+		if si % 2 == 0:
+			ih.add_child(_make_mesh(_seg_carved_even, mat_ice_trim, Vector3.ZERO))
+			ih.add_child(_make_mesh(_seg_dark_even, mat_ice_base, Vector3.ZERO))
+			ih.add_child(_make_mesh(_seg_flames_even, mat_ice_lane, Vector3.ZERO))
 		else:
-			ih.add_child(_make_mesh(mesh_road, mat_ice_base, Vector3(0.0, -0.40, 0.0)))
+			ih.add_child(_make_mesh(_seg_carved_odd, mat_ice_trim, Vector3.ZERO))
 
-		# Roadside Snowy Pine Trees (both sides on every segment for rich arctic forest feel)
+		# Towering Roadside Snowy Pine Trees (both sides on every segment)
 		if not pine_meshes.is_empty():
 			for side: float in [-1.0, 1.0]:
 				var pine_root := Node3D.new()
-				var p_sc: float = _rng.randf_range(0.84, 1.14)
-				pine_root.position = Vector3(side * _rng.randf_range(7.8, 10.6), -0.30, _rng.randf_range(-7.5, 7.5))
+				var p_sc: float = _rng.randf_range(0.90, 1.15)
+				pine_root.position = Vector3(side * _rng.randf_range(7.8, 10.6), -0.22, _rng.randf_range(-7.5, 7.5))
 				pine_root.scale = Vector3(p_sc, p_sc, p_sc)
 				pine_root.rotation.y = _rng.randf_range(0.0, TAU)
 				_attach_mesh_entries(pine_root, pine_meshes, _scenery_vis_range)
 				ih.add_child(pine_root)
 
-		# Alternating Snowy Ice Bonsai Trees
+		# Prominent Snowy Frosted Trees on segments [0, 2, 4]
 		if not ice_tree_meshes.is_empty() and (si % 2 == 0):
 			for side: float in [-1.0, 1.0]:
 				var it_root := Node3D.new()
-				var i_sc: float = _rng.randf_range(0.86, 1.10)
-				it_root.position = Vector3(side * _rng.randf_range(10.8, 13.4), -0.32, _rng.randf_range(-5.5, 5.5))
+				var i_sc: float = _rng.randf_range(0.92, 1.16)
+				it_root.position = Vector3(side * _rng.randf_range(8.8, 11.4), -0.18, _rng.randf_range(-5.5, 5.5))
 				it_root.scale = Vector3(i_sc, i_sc, i_sc)
 				it_root.rotation.y = _rng.randf_range(0.0, TAU)
 				_attach_mesh_entries(it_root, ice_tree_meshes, _scenery_vis_range)
@@ -1911,7 +1904,8 @@ func _setup_ice_world_segments_and_gates() -> void:
 			_build_fallback_gate(igate)
 
 func _setup_ice_world_obstacles_and_dragons() -> void:
-	var arch_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_arch_3d_model.glb", 2.85, false, false)
+	# 1. Tall 3.85m Single-Lane Ice Arch (Slide Down!)
+	var arch_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_arch_3d_model.glb", 3.85, false, false)
 	for i: int in range(ICE_ARCH_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
@@ -1920,9 +1914,9 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 		visual.add_child(_make_mesh(mesh_slide_warn_bar, mat_slide_warn, Vector3(0.0, 0.025, 0.0)))
 		if not arch_obs_meshes.is_empty():
 			var sz: Vector3 = arch_obs_meshes[0]["aabb_size"]
-			var wfix: float = clampf(2.50 / maxf(sz.x, 0.25), 0.65, 1.25)
+			var wfix: float = clampf(2.68 / maxf(sz.x, 0.25), 0.35, 1.15)
 			var hld := Node3D.new()
-			hld.scale = Vector3(wfix, 1.0, wfix)
+			hld.scale = Vector3(wfix, 1.0, maxf(wfix, 0.65))
 			hld.position = Vector3(0.0, -0.04, 0.0)
 			_attach_mesh_entries(hld, arch_obs_meshes, 78.0)
 			visual.add_child(hld)
@@ -1932,7 +1926,8 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 		add_child(root)
 		_ice_arch_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
 
-	var hurdle_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_ice_tree_3d_model.glb", 1.52, false, false)
+	# 2. Low Sharp Crystal Ice Barrier (Jump Up Over!)
+	var hurdle_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_crystal_formation_3d_model.glb", 1.28, false, false)
 	for i: int in range(ICE_HURDLE_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
@@ -1940,19 +1935,23 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 		var visual := Node3D.new()
 		if not hurdle_meshes.is_empty():
 			var sz: Vector3 = hurdle_meshes[0]["aabb_size"]
-			var wfix: float = clampf(2.25 / maxf(sz.x, 0.25), 0.70, 1.40)
+			var wfix: float = clampf(2.50 / maxf(sz.x, 0.25), 0.55, 1.45)
+			var dfix: float = clampf(1.05 / maxf(sz.z, 0.25), 0.50, 1.25)
 			var hld := Node3D.new()
-			hld.scale = Vector3(wfix, 0.92, 0.85)
+			hld.scale = Vector3(wfix, 1.0, dfix)
 			hld.position = Vector3(0.0, -0.04, 0.0)
 			_attach_mesh_entries(hld, hurdle_meshes, 78.0)
 			visual.add_child(hld)
+			visual.add_child(_make_mesh(mesh_hurdle_glow, mat_ice_lane, Vector3(0.0, 0.85, 0.0)))
 		else:
 			visual.add_child(_make_mesh(mesh_hurdle_body, mat_ice_base, Vector3(0.0, 0.40, 0.0)))
+			visual.add_child(_make_mesh(mesh_hurdle_glow, mat_ice_lane, Vector3(0.0, 0.72, 0.0)))
 		root.add_child(visual)
 		add_child(root)
 		_ice_hurdle_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
 
-	var crystal_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_crystal_formation_3d_model.glb", 2.65, false, false)
+	# 3. Towering 4.10m Ice Crystal Spire (Swipe Left/Right!)
+	var crystal_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_crystal_formation_3d_model.glb", 4.10, false, false)
 	for i: int in range(ICE_CRYSTAL_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
@@ -1960,7 +1959,7 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 		var pivot := Node3D.new()
 		if not crystal_meshes.is_empty():
 			var sz: Vector3 = crystal_meshes[0]["aabb_size"]
-			var wfix: float = clampf(2.15 / maxf(maxf(sz.x, sz.z), 0.25), 0.65, 1.15)
+			var wfix: float = clampf(2.45 / maxf(maxf(sz.x, sz.z), 0.25), 0.45, 1.20)
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, 1.0, wfix)
 			_attach_mesh_entries(hld, crystal_meshes, 78.0)
@@ -1973,51 +1972,54 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 		_ice_crystal_pool.append({"node": root, "pivot": pivot, "phase": float(i) * 1.5, "active": false, "warned": false})
 
 	# Giant roadside Ice Crystal formations on alternating snowy segments (1, 3, 4)
-	var big_crystal_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_crystal_formation_3d_model.glb", 5.8, false, false)
+	var big_crystal_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_crystal_formation_3d_model.glb", 6.8, false, false)
 	if not big_crystal_meshes.is_empty():
 		for si: int in [1, 3, 4]:
 			if si < _ice_seg_holders.size():
 				var ih: Node3D = _ice_seg_holders[si]
 				for side: float in [-1.0, 1.0]:
 					var cr := Node3D.new()
-					cr.position = Vector3(side * _rng.randf_range(7.2, 9.6), -0.24, _rng.randf_range(-6.0, 6.0))
-					var csc: float = _rng.randf_range(0.85, 1.15)
+					cr.position = Vector3(side * _rng.randf_range(7.4, 9.8), -0.18, _rng.randf_range(-6.0, 6.0))
+					var csc: float = _rng.randf_range(0.88, 1.15)
 					cr.scale = Vector3(csc, csc, csc)
 					cr.rotation.y = _rng.randf_range(0.0, TAU)
 					_attach_mesh_entries(cr, big_crystal_meshes, _scenery_vis_range)
 					ih.add_child(cr)
 
-	var pine_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_pine_tree_3d_model.glb", 3.45, false, false)
+	# 4. Towering 5.4m / 4.8m Center-Track Tree Obstacles (Snowy Pine + Snowy Ice Tree — Swipe Left/Right!)
+	var pine_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_pine_tree_3d_model.glb", 5.40, false, false)
+	var ice_tree_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/snowy_ice_tree_3d_model.glb", 4.80, false, false)
 	for i: int in range(ICE_PINE_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
 		var visual := Node3D.new()
-		if not pine_obs_meshes.is_empty():
-			var sz: Vector3 = pine_obs_meshes[0]["aabb_size"]
-			var wfix: float = clampf(2.15 / maxf(maxf(sz.x, sz.z), 0.25), 0.65, 1.15)
+		var use_meshes: Array[Dictionary] = pine_obs_meshes if (i % 2 == 0 or ice_tree_obs_meshes.is_empty()) else ice_tree_obs_meshes
+		if not use_meshes.is_empty():
+			var sz: Vector3 = use_meshes[0]["aabb_size"]
+			var wfix: float = clampf(2.55 / maxf(maxf(sz.x, sz.z), 0.25), 0.45, 1.35)
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, 1.0, wfix)
 			hld.position = Vector3(0.0, -0.05, 0.0)
-			_attach_mesh_entries(hld, pine_obs_meshes, 78.0)
+			_attach_mesh_entries(hld, use_meshes, 78.0)
 			visual.add_child(hld)
 		else:
-			visual.add_child(_make_mesh(mesh_monolith_body, mat_ice_base, Vector3(0.0, 1.05, 0.0)))
+			visual.add_child(_make_mesh(mesh_monolith_body, mat_ice_base, Vector3(0.0, 1.45, 0.0)))
 		root.add_child(visual)
 		add_child(root)
 		_ice_pine_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
 
-	# Hovering / Charging Ice Dragon Boss Obstacles + Grand Ice Dragon Landmarks!
-	var dragon_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 2.10, false, false)
+	# 5. Hovering / Charging 2.70m Ice Dragon Boss Obstacles + Grand Ice Dragon Landmarks!
+	var dragon_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 2.70, false, false)
 	for i: int in range(ICE_DRAGON_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
 		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 0.42, 0.0)
+		pivot.position = Vector3(0.0, 0.48, 0.0)
 		if not dragon_obs_meshes.is_empty():
 			var sz: Vector3 = dragon_obs_meshes[0]["aabb_size"]
-			var wfix: float = clampf(2.60 / maxf(sz.x, 0.25), 0.70, 1.25)
+			var wfix: float = clampf(3.15 / maxf(sz.x, 0.25), 0.55, 1.35)
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, wfix, wfix)
 			_attach_mesh_entries(hld, dragon_obs_meshes, 82.0)
@@ -2029,7 +2031,7 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 		add_child(root)
 		_ice_dragon_pool.append({"node": root, "pivot": pivot, "phase": float(i) * 1.8, "active": false, "warned": false})
 
-	var big_dragon_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 6.8, false, false)
+	var big_dragon_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 7.2, false, false)
 	if not big_dragon_meshes.is_empty():
 		var placements: Array[Array] = [[1, -1.0], [3, 1.0]]
 		for pl: Array in placements:
@@ -2057,7 +2059,7 @@ func _animate_ice_world(t: float) -> void:
 			continue
 		var ph: float = float(entry["phase"])
 		var pivot: Node3D = entry["pivot"]
-		pivot.position.y = 0.42 + sin(t * 4.8 + ph) * 0.24
+		pivot.position.y = 0.48 + sin(t * 4.8 + ph) * 0.24
 		pivot.rotation.z = sin(t * 5.2 + ph) * 0.14
 		pivot.rotation.x = 0.12 + cos(t * 3.8 + ph) * 0.06
 	for entry: Dictionary in _ice_crystal_pool:
@@ -2197,6 +2199,22 @@ func _try_activate_upright_ancient_tree(lane: int, z_pos: float) -> bool:
 			return true
 	return false
 
+func _try_activate_ice_tree(lane: int, z_pos: float) -> bool:
+	var n_trees: int = _ice_pine_pool.size()
+	if n_trees == 0:
+		return false
+	var start_idx: int = _spawned_index % n_trees
+	for step_i: int in range(n_trees):
+		var entry: Dictionary = _ice_pine_pool[(start_idx + step_i) % n_trees]
+		if not bool(entry["active"]):
+			entry["active"] = true
+			entry["warned"] = false
+			var n: Node3D = entry["node"]
+			n.position = Vector3(float(lane) * LANE_WIDTH, 0.0, z_pos)
+			n.visible = true
+			return true
+	return false
+
 func _activate_coin(lane: int, y_pos: float, z_pos: float) -> void:
 	if not is_instance_valid(_coin_mmi) or _coin_mmi.multimesh == null:
 		return
@@ -2227,11 +2245,11 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 		var roll_ice: float = _rng.randf()
 		if roll_ice < 0.22 and _try_activate_pool(_ice_arch_pool, blocked_lane, z_center):
 			is_jumpable = false
-		elif roll_ice < 0.44 and _try_activate_pool(_ice_hurdle_pool, blocked_lane, z_center):
+		elif roll_ice < 0.42 and _try_activate_pool(_ice_hurdle_pool, blocked_lane, z_center):
 			is_jumpable = true
-		elif roll_ice < 0.66 and _try_activate_pool(_ice_crystal_pool, blocked_lane, z_center):
+		elif roll_ice < 0.62 and _try_activate_pool(_ice_crystal_pool, blocked_lane, z_center):
 			is_jumpable = false
-		elif roll_ice < 0.82 and _try_activate_pool(_ice_pine_pool, blocked_lane, z_center):
+		elif roll_ice < 0.84 and _try_activate_ice_tree(blocked_lane, z_center):
 			is_jumpable = false
 		elif _try_activate_pool(_ice_dragon_pool, blocked_lane, z_center - 4.0):
 			is_jumpable = false
@@ -2583,7 +2601,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
 			entry["warned"] = true
-			hazard_warning.emit("swipe", "← → SNOWY PINE — SWIPE LEFT OR RIGHT!", Color(0.76, 0.96, 1.0))
+			hazard_warning.emit("swipe", "← → GIANT ICE TREE — SWIPE LEFT OR RIGHT!", Color(0.76, 0.96, 1.0))
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
