@@ -28,10 +28,10 @@ func _build_pedestal() -> void:
 	_pedestal = Node3D.new()
 	_pedestal.visible = false
 	var disc := CylinderMesh.new()
-	disc.top_radius = 1.05
-	disc.bottom_radius = 1.20
-	disc.height = 0.14
-	disc.radial_segments = 20
+	disc.top_radius = 1.45
+	disc.bottom_radius = 1.65
+	disc.height = 0.16
+	disc.radial_segments = 24
 	var disc_mat := StandardMaterial3D.new()
 	disc_mat.albedo_color = Color(0.86, 0.34, 0.12)
 	disc_mat.metallic = 0.55
@@ -42,14 +42,14 @@ func _build_pedestal() -> void:
 	var disc_mi := MeshInstance3D.new()
 	disc_mi.mesh = disc
 	disc_mi.material_override = disc_mat
-	disc_mi.position = Vector3(0.0, -0.05, 0.0)
+	disc_mi.position = Vector3(0.0, -0.06, 0.0)
 	disc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_pedestal.add_child(disc_mi)
 
 	var glow_ring := TorusMesh.new()
-	glow_ring.inner_radius = 1.05
-	glow_ring.outer_radius = 1.16
-	glow_ring.rings = 20
+	glow_ring.inner_radius = 1.45
+	glow_ring.outer_radius = 1.58
+	glow_ring.rings = 24
 	glow_ring.ring_segments = 6
 	var glow_mat := StandardMaterial3D.new()
 	glow_mat.albedo_color = Color(1.0, 0.54, 0.16, 0.85)
@@ -58,7 +58,7 @@ func _build_pedestal() -> void:
 	_pedestal_ring = MeshInstance3D.new()
 	_pedestal_ring.mesh = glow_ring
 	_pedestal_ring.material_override = glow_mat
-	_pedestal_ring.position = Vector3(0.0, 0.04, 0.0)
+	_pedestal_ring.position = Vector3(0.0, 0.05, 0.0)
 	_pedestal_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_pedestal.add_child(_pedestal_ring)
 	add_child(_pedestal)
@@ -84,6 +84,9 @@ func _load_dragon() -> void:
 	var first: bool = true
 	for m: MeshInstance3D in meshes:
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mlow: String = m.name.to_lower()
+		if mlow == "fireouter" or mlow == "firemid" or mlow == "firecore":
+			continue
 		var xf: Transform3D = _rel_xform(m, root3d)
 		var wa: AABB = xf * m.get_aabb()
 		if first:
@@ -91,10 +94,19 @@ func _load_dragon() -> void:
 			first = false
 		else:
 			combined = combined.merge(wa)
+	if first:
+		for m: MeshInstance3D in meshes:
+			var xf: Transform3D = _rel_xform(m, root3d)
+			var wa: AABB = xf * m.get_aabb()
+			if first:
+				combined = wa
+				first = false
+			else:
+				combined = combined.merge(wa)
 
-	# Normalize to ~1.95m wingspan / 1.55m body height so Dragon stands imposing beside the 1.88m hero!
-	var s_h: float = 1.55 / maxf(combined.size.y, 0.01)
-	var s_w: float = 2.15 / maxf(combined.size.z, 0.01)
+	# Normalize to ~2.65m body height / ~3.55m wingspan so Dragon clearly towers taller than the 1.88m hero!
+	var s_h: float = 2.65 / maxf(combined.size.y, 0.01)
+	var s_w: float = 3.55 / maxf(combined.size.z, 0.01)
 	var s: float = clampf(minf(s_h, s_w), 0.01, 500.0)
 	root3d.scale = Vector3(s, s, s)
 	var c: Vector3 = combined.get_center()

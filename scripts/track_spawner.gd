@@ -1042,7 +1042,7 @@ func _upgrade_tree_arch_slide_pool() -> void:
 			holder.rotation_degrees.y = 90.0
 		holder.scale = Vector3(width_fix, 1.0, width_fix)
 		holder.position = Vector3(0.0, -0.04, 0.0)
-		_attach_mesh_entries(holder, raw_meshes, 78.0)
+		_attach_mesh_entries(holder, raw_meshes, 115.0)
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
@@ -1066,7 +1066,7 @@ func _upgrade_twisted_tree_jump_pool() -> void:
 		holder.rotation_degrees = Vector3.ZERO
 		holder.scale = Vector3(0.95, 1.0, 0.95)
 		holder.position = Vector3(0.0, -0.04, 0.0)
-		_attach_mesh_entries(holder, raw_meshes, 78.0)
+		_attach_mesh_entries(holder, raw_meshes, 115.0)
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
@@ -1119,7 +1119,7 @@ func _setup_fire_animation_pool() -> void:
 					else:
 						core_meshes.append(m)
 					m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					m.visibility_range_end = 78.0
+					m.visibility_range_end = 115.0
 					visible_meshes.append(m)
 
 				var ref_meshes: Array[MeshInstance3D] = core_meshes if not core_meshes.is_empty() else visible_meshes
@@ -1235,7 +1235,7 @@ func _upgrade_torii_gate_dodge_pool() -> void:
 		if rotate_90:
 			holder.rotation_degrees.y = 90.0
 		holder.scale = Vector3(fit_scale, fit_scale, fit_scale)
-		_attach_mesh_entries(holder, raw_meshes, 78.0)
+		_attach_mesh_entries(holder, raw_meshes, 115.0)
 		visual.add_child(holder)
 
 # ---------------------------------------------------------------------------
@@ -1281,7 +1281,7 @@ func _setup_goblin_obstacle_pool() -> void:
 					root3d.rotation_degrees.y = 0.0
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 78.0
+						m.visibility_range_end = 115.0
 
 					skel = _find_skeleton(root3d)
 					var anim_p: AnimationPlayer = _find_animation_player(root3d)
@@ -1413,7 +1413,7 @@ func _make_sticker_pickup_pivot(tex_path: String, glow_mat: StandardMaterial3D, 
 		smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		var quad_mi := _make_mesh(mesh_sticker_quad, smat, Vector3.ZERO)
 		quad_mi.scale = Vector3(quad_scale, quad_scale, 1.0)
-		quad_mi.visibility_range_end = 82.0
+		quad_mi.visibility_range_end = 115.0
 		pivot.add_child(quad_mi)
 	else:
 		var disc := CylinderMesh.new()
@@ -1425,7 +1425,7 @@ func _make_sticker_pickup_pivot(tex_path: String, glow_mat: StandardMaterial3D, 
 	# Distinct colored outer glowing halo ring around every sticker!
 	var aura_ring := _make_mesh(mesh_powerup_ring, glow_mat, Vector3.ZERO)
 	aura_ring.scale = Vector3(1.18, 1.18, 1.18)
-	aura_ring.visibility_range_end = 82.0
+	aura_ring.visibility_range_end = 115.0
 	pivot.add_child(aura_ring)
 	return {"pivot": pivot, "ring": aura_ring}
 
@@ -1453,7 +1453,7 @@ func _setup_powerup_pools() -> void:
 		var pivot := Node3D.new()
 		pivot.position = Vector3(0.0, 1.42, 0.0)
 		if not magnet_meshes.is_empty():
-			_attach_mesh_entries(pivot, magnet_meshes, 78.0)
+			_attach_mesh_entries(pivot, magnet_meshes, 115.0)
 		else:
 			var mag_box := BoxMesh.new()
 			mag_box.size = Vector3(0.84, 0.84, 0.30)
@@ -1713,7 +1713,7 @@ func _build_upright_ancient_tree_obstacle_pool() -> void:
 			upright_pivot.scale = Vector3(0.36, 0.36, 0.36)
 			upright_pivot.position = Vector3(0.0, -0.05, 0.0)
 			upright_pivot.rotation_degrees = Vector3.ZERO
-			_attach_mesh_entries(upright_pivot, _ancient_tree_meshes, 78.0)
+			_attach_mesh_entries(upright_pivot, _ancient_tree_meshes, 115.0)
 			visual.add_child(upright_pivot)
 		else:
 			var trunk := CylinderMesh.new()
@@ -1769,7 +1769,7 @@ func _setup_pink_crystal_pool() -> void:
 					root3d.position = Vector3(-c.x * s, -aabb.position.y * s, -c.z * s)
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 78.0
+						m.visibility_range_end = 115.0
 
 					skel = _find_skeleton(root3d)
 					var anim_p: AnimationPlayer = _find_animation_player(root3d)
@@ -1924,7 +1924,7 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, 1.0, maxf(wfix, 0.65))
 			hld.position = Vector3(0.0, -0.04, 0.0)
-			_attach_mesh_entries(hld, arch_obs_meshes, 78.0)
+			_attach_mesh_entries(hld, arch_obs_meshes, 115.0)
 			visual.add_child(hld)
 		else:
 			visual.add_child(_make_mesh(mesh_arch_beam, mat_ice_base, Vector3(0.0, 1.88, 0.0)))
@@ -1946,7 +1946,7 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, 1.0, dfix)
 			hld.position = Vector3(0.0, -0.04, 0.0)
-			_attach_mesh_entries(hld, hurdle_meshes, 78.0)
+			_attach_mesh_entries(hld, hurdle_meshes, 115.0)
 			visual.add_child(hld)
 			visual.add_child(_make_mesh(mesh_hurdle_glow, mat_ice_lane, Vector3(0.0, 0.85, 0.0)))
 		else:
@@ -1968,7 +1968,7 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 			var wfix: float = clampf(2.45 / maxf(maxf(sz.x, sz.z), 0.25), 0.45, 1.20)
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, 1.0, wfix)
-			_attach_mesh_entries(hld, crystal_meshes, 78.0)
+			_attach_mesh_entries(hld, crystal_meshes, 115.0)
 			pivot.add_child(hld)
 		else:
 			_build_fallback_pink_crystal(pivot)
@@ -2007,7 +2007,7 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, 1.0, wfix)
 			hld.position = Vector3(0.0, -0.05, 0.0)
-			_attach_mesh_entries(hld, use_meshes, 78.0)
+			_attach_mesh_entries(hld, use_meshes, 115.0)
 			visual.add_child(hld)
 		else:
 			visual.add_child(_make_mesh(mesh_monolith_body, mat_ice_base, Vector3(0.0, 1.45, 0.0)))
@@ -2028,7 +2028,7 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 			var wfix: float = clampf(3.15 / maxf(sz.x, 0.25), 0.55, 1.35)
 			var hld := Node3D.new()
 			hld.scale = Vector3(wfix, wfix, wfix)
-			_attach_mesh_entries(hld, dragon_obs_meshes, 82.0)
+			_attach_mesh_entries(hld, dragon_obs_meshes, 115.0)
 			pivot.add_child(hld)
 		else:
 			_build_fallback_goblin(pivot)
@@ -2121,16 +2121,22 @@ func _setup_fire_dragon_obstacle_pool() -> void:
 				var meshes: Array[MeshInstance3D] = []
 				_collect_meshes(root3d, meshes)
 				if not meshes.is_empty():
-					var aabb: AABB = _compute_combined_aabb(root3d, meshes)
-					var s_h: float = 1.75 / maxf(aabb.size.y, 0.01)
-					var s_w: float = 2.45 / maxf(aabb.size.z, 0.01)
+					var body_meshes: Array[MeshInstance3D] = []
+					for m: MeshInstance3D in meshes:
+						var mlow: String = m.name.to_lower()
+						if mlow != "fireouter" and mlow != "firemid" and mlow != "firecore":
+							body_meshes.append(m)
+					var ref_meshes: Array[MeshInstance3D] = body_meshes if not body_meshes.is_empty() else meshes
+					var aabb: AABB = _compute_combined_aabb(root3d, ref_meshes)
+					var s_h: float = 2.20 / maxf(aabb.size.y, 0.01)
+					var s_w: float = 2.70 / maxf(aabb.size.z, 0.01)
 					var s: float = clampf(minf(s_h, s_w), 0.01, 500.0)
 					root3d.scale = Vector3(s, s, s)
 					var c: Vector3 = aabb.get_center()
 					root3d.position = Vector3(-c.x * s, -aabb.position.y * s, -c.z * s)
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						m.visibility_range_end = 82.0
+						m.visibility_range_end = 115.0
 					_collect_dragon_fire_nodes(root3d, fire_nodes)
 					ap = _find_animation_player(root3d)
 					if ap != null:
@@ -2203,7 +2209,7 @@ func _animate_active_fire_dragons(t: float, dt: float) -> void:
 		match behavior:
 			0:
 				# High swoop hovering above slide clearance
-				pivot.position.y = 1.66 + sin(t * 5.6 + ph) * 0.10
+				pivot.position.y = 1.82 + sin(t * 5.6 + ph) * 0.10
 				pivot.rotation.z = sin(t * 3.4 + ph) * 0.06
 			1:
 				# Grounded fire-breather
@@ -2239,13 +2245,13 @@ func clear_obstacles_near_player() -> void:
 		for entry: Dictionary in pool:
 			if bool(entry["active"]):
 				var n: Node3D = entry["node"]
-				if is_instance_valid(n) and n.position.z > -32.0 and n.position.z < 10.0:
+				if is_instance_valid(n) and n.position.z > -44.0 and n.position.z < 10.0:
 					entry["active"] = false
 					n.visible = false
 	for entry: Dictionary in _fire_pool:
 		if bool(entry["active"]):
 			var n: Node3D = entry["node"]
-			if is_instance_valid(n) and n.position.z > -32.0 and n.position.z < 10.0:
+			if is_instance_valid(n) and n.position.z > -44.0 and n.position.z < 10.0:
 				entry["active"] = false
 				_set_fire_entry_playing(entry, false)
 				n.visible = false
@@ -2406,7 +2412,7 @@ func _try_activate_fire_dragon(lane: int, z_pos: float, behavior_override: int =
 			match behavior:
 				0:
 					# Swoop High: Hovering overhead — SLIDE UNDER!
-					pivot.position = Vector3(0.0, 1.66, 0.0)
+					pivot.position = Vector3(0.0, 1.82, 0.0)
 					slide_bar.visible = true
 					ring.visible = false
 					_pick_dragon_anim(ap, ["Fly", "Hover", "Glide"])
@@ -2434,8 +2440,8 @@ func _try_activate_fire_dragon(lane: int, z_pos: float, behavior_override: int =
 					_pick_dragon_anim(ap, cross_anims)
 					_set_fire_dragon_flame(entry, false, _anim_time)
 			n.visible = true
-			return {"ok": true, "jumpable": (behavior == 2), "avoid_lane": target_l}
-	return {"ok": false, "jumpable": false, "avoid_lane": lane}
+			return {"ok": true, "jumpable": (behavior == 2), "avoid_lane": target_l, "is_cross": (behavior == 3)}
+	return {"ok": false, "jumpable": false, "avoid_lane": lane, "is_cross": false}
 
 func _activate_coin(lane: int, y_pos: float, z_pos: float) -> void:
 	if not is_instance_valid(_coin_mmi) or _coin_mmi.multimesh == null:
@@ -2463,12 +2469,15 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 	var blocked_lane: int = _rng.randi_range(-1, 1)
 	var avoid_lane: int = blocked_lane
 	var is_jumpable: bool = false
+	var allow_dual: bool = true
 
 	if _spawned_index == 2 or (_spawned_index % 3 == 0 and _rng.randf() < 0.72):
 		var dr_res: Dictionary = _try_activate_fire_dragon(blocked_lane, z_center - 1.5)
 		if bool(dr_res["ok"]):
 			is_jumpable = bool(dr_res["jumpable"])
 			avoid_lane = int(dr_res["avoid_lane"])
+			if bool(dr_res.get("is_cross", false)):
+				allow_dual = false
 		elif active_mode == 3:
 			_try_activate_pool(_ice_crystal_pool, blocked_lane, z_center)
 		else:
@@ -2491,6 +2500,8 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 			if bool(dr_ice["ok"]):
 				is_jumpable = bool(dr_ice["jumpable"])
 				avoid_lane = int(dr_ice["avoid_lane"])
+				if bool(dr_ice.get("is_cross", false)):
+					allow_dual = false
 			else:
 				_try_activate_pool(_ice_crystal_pool, blocked_lane, z_center)
 				is_jumpable = false
@@ -2520,6 +2531,8 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 			if bool(dr_t["ok"]):
 				is_jumpable = bool(dr_t["jumpable"])
 				avoid_lane = int(dr_t["avoid_lane"])
+				if bool(dr_t.get("is_cross", false)):
+					allow_dual = false
 			else:
 				_try_activate_pool(_crystal_pool, blocked_lane, z_center)
 		elif _try_activate_pool(_crystal_pool, blocked_lane, z_center):
@@ -2551,7 +2564,7 @@ func _populate_segment(seg_idx: int, z_center: float) -> void:
 		_spawn_next_powerup(powerup_lane, z_center + 8.5)
 
 	# Difficulty-scaled secondary obstacle (always leaves 1+ clear lane!)
-	if _spawned_index >= dual_start and _rng.randf() < dual_chance:
+	if allow_dual and _spawned_index >= dual_start and _rng.randf() < dual_chance:
 		var other_lane: int = -99
 		for _otry: int in range(6):
 			var ocand: int = _rng.randi_range(-1, 1)
@@ -2641,7 +2654,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.56 and absf(n.position.x - px) < 0.90 and py < 0.78:
+		elif oz > -0.46 and oz < 0.22 and absf(n.position.x - px) < 0.72 and py < 0.78:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2663,7 +2676,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.90 and py < 2.35:
+		elif oz > -0.50 and oz < 0.24 and absf(n.position.x - px) < 0.72 and py < 2.35:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2685,7 +2698,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.58 and absf(n.position.x - px) < 1.02 and (not player_sliding) and py < 1.80:
+		elif oz > -0.48 and oz < 0.24 and absf(n.position.x - px) < 0.76 and (not player_sliding) and py < 1.80:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2707,7 +2720,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.58 and absf(n.position.x - px) < 0.88 and py < 1.05:
+		elif oz > -0.48 and oz < 0.22 and absf(n.position.x - px) < 0.72 and py < 1.05:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2730,7 +2743,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			entry["active"] = false
 			_set_fire_entry_playing(entry, false)
 			n.visible = false
-		elif absf(oz) < 0.58 and absf(n.position.x - px) < 0.88 and py < 0.85:
+		elif oz > -0.48 and oz < 0.22 and absf(n.position.x - px) < 0.72 and py < 0.85:
 			if smash_through:
 				entry["active"] = false
 				_set_fire_entry_playing(entry, false)
@@ -2740,13 +2753,12 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			elif not hit_detected:
 				hit_detected = true
 
-	# 8. BIG 2.60m Rigged Charging Goblins (Switch Path to Dodge!)
-	var goblin_mult: float = 1.14 if difficulty_mode == 0 else (1.24 if difficulty_mode == 1 else 1.34)
+	# 8. BIG 2.60m Rigged Charging Goblins (Synchronized with track so they never overtake other lanes!)
 	for entry: Dictionary in _goblin_pool:
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
-		n.position.z += dz * goblin_mult
+		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -28.0 and oz < -10.0:
 			entry["warned"] = true
@@ -2754,7 +2766,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.68 and absf(n.position.x - px) < 0.92 and py < 2.25:
+		elif oz > -0.52 and oz < 0.26 and absf(n.position.x - px) < 0.74 and py < 2.25:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2776,7 +2788,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.85 and py < 2.10:
+		elif oz > -0.50 and oz < 0.24 and absf(n.position.x - px) < 0.72 and py < 2.10:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2798,7 +2810,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.56 and absf(n.position.x - px) < 0.90 and py < 0.78:
+		elif oz > -0.46 and oz < 0.22 and absf(n.position.x - px) < 0.72 and py < 0.78:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2819,7 +2831,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.58 and absf(n.position.x - px) < 1.02 and (not player_sliding) and py < 1.80:
+		elif oz > -0.48 and oz < 0.24 and absf(n.position.x - px) < 0.76 and (not player_sliding) and py < 1.80:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2840,7 +2852,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.88 and py < 2.15:
+		elif oz > -0.50 and oz < 0.24 and absf(n.position.x - px) < 0.72 and py < 2.15:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2861,7 +2873,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.62 and absf(n.position.x - px) < 0.90 and py < 2.35:
+		elif oz > -0.50 and oz < 0.24 and absf(n.position.x - px) < 0.74 and py < 2.35:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2870,12 +2882,11 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			elif not hit_detected:
 				hit_detected = true
 
-	var dragon_mult: float = 1.15 if difficulty_mode == 0 else (1.25 if difficulty_mode == 1 else 1.36)
 	for entry: Dictionary in _ice_dragon_pool:
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
-		n.position.z += dz * dragon_mult
+		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -28.0 and oz < -10.0:
 			entry["warned"] = true
@@ -2883,7 +2894,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if oz > 10.0:
 			entry["active"] = false
 			n.visible = false
-		elif absf(oz) < 0.68 and absf(n.position.x - px) < 0.94 and py < 2.25:
+		elif oz > -0.52 and oz < 0.26 and absf(n.position.x - px) < 0.76 and py < 2.25:
 			if smash_through:
 				entry["active"] = false
 				n.visible = false
@@ -2893,19 +2904,17 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 				hit_detected = true
 
 	# 9C. Animated Fire Dragon (4 Attack Styles: Swoop High, Fire Breath, Low Tail, Lane-Cross!)
-	var fire_dragon_mult: float = 1.08 if difficulty_mode == 0 else (1.16 if difficulty_mode == 1 else 1.24)
 	for entry: Dictionary in _fire_dragon_pool:
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
 		var behavior: int = int(entry["behavior"])
-		var speed_factor: float = 1.0 if behavior == 1 or behavior == 2 else fire_dragon_mult
-		n.position.z += dz * speed_factor
+		n.position.z += dz
 		var oz: float = n.position.z
 		if behavior == 3:
 			var sx: float = float(int(entry["start_lane"])) * LANE_WIDTH
 			var tx: float = float(int(entry["target_lane"])) * LANE_WIDTH
-			var u: float = clampf((oz - (-42.0)) / 28.0, 0.0, 1.0)
+			var u: float = clampf((oz - (-38.0)) / 22.0, 0.0, 1.0)
 			var smooth_u: float = u * u * (3.0 - 2.0 * u)
 			n.position.x = lerpf(sx, tx, smooth_u)
 
@@ -2926,18 +2935,18 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 			entry["active"] = false
 			n.visible = false
 		else:
-			var dx_ok: bool = absf(n.position.x - px) < 0.92
+			var dx_ok: bool = absf(n.position.x - px) < 0.74
 			var hit_dragon: bool = false
 			if dx_ok:
 				match behavior:
 					0:
-						hit_dragon = absf(oz) < 0.68 and (not player_sliding) and py < 2.20
+						hit_dragon = (oz > -0.48 and oz < 0.24) and (not player_sliding) and py < 2.05
 					1:
-						hit_dragon = (oz > -1.30 and oz < 0.72) and py < 2.15
+						hit_dragon = (oz > -0.82 and oz < 0.24) and py < 2.15
 					2:
-						hit_dragon = absf(oz) < 0.64 and py < 0.88
+						hit_dragon = (oz > -0.48 and oz < 0.22) and py < 0.85
 					_:
-						hit_dragon = absf(oz) < 0.68 and py < 2.20
+						hit_dragon = (oz > -0.52 and oz < 0.24) and py < 2.15
 			if hit_dragon:
 				if smash_through:
 					entry["active"] = false

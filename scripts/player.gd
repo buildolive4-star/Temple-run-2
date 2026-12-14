@@ -54,7 +54,7 @@ const LANE_WIDTH: float = 2.7
 const JUMP_VELOCITY: float = 16.0
 const GRAVITY: float = 48.0
 const FAST_FALL_SPEED: float = -34.0
-const SLIDE_DURATION: float = 0.54
+const SLIDE_DURATION: float = 0.64
 const COYOTE_TIME: float = 0.14
 const INPUT_BUFFER_TIME: float = 0.18
 

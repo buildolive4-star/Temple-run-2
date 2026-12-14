@@ -12,6 +12,7 @@ enum GamePage {
 	HOME,
 	MODE_SELECT,
 	CHARACTERS,
+	DRAGON,
 	UPGRADE,
 	SHOP,
 	PROFILE,
@@ -379,6 +380,7 @@ func _setup_hud() -> void:
 	hud.skip_intro_pressed.connect(_on_skip_intro_pressed)
 	hud.restart_pressed.connect(_start_run_with_intro)
 	hud.open_characters_pressed.connect(_open_characters_page)
+	hud.open_dragon_pressed.connect(_open_dragon_page)
 	hud.open_upgrade_pressed.connect(_open_upgrade_page)
 	hud.open_shop_pressed.connect(_open_shop_page)
 	hud.open_profile_pressed.connect(_open_profile_page)
@@ -504,6 +506,7 @@ func _open_welcome_page() -> void:
 		dragon_showcase.call("set_showcase_visible", false)
 	if is_instance_valid(spawner):
 		spawner.call("set_animations_active", false)
+	player.visible = true
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", false)
@@ -524,10 +527,11 @@ func _open_home_page() -> void:
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
 	if is_instance_valid(dragon_showcase):
-		dragon_showcase.position = Vector3(-1.45, 0.25, -0.55)
-		dragon_showcase.rotation_degrees.y = 14.0
+		dragon_showcase.position = Vector3(-1.75, 0.25, -1.10)
+		dragon_showcase.rotation_degrees.y = 18.0
 		dragon_showcase.call("set_showcase_visible", true)
 		dragon_showcase.call("set_pedestal_visible", false)
+	player.visible = true
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", false)
@@ -560,27 +564,40 @@ func _open_characters_page() -> void:
 	if is_instance_valid(chaser):
 		chaser.call("hide_chaser")
 	if is_instance_valid(dragon_showcase):
-		dragon_showcase.position = Vector3(-1.45, 0.22, -0.25)
-		dragon_showcase.rotation_degrees.y = 16.0
-		dragon_showcase.call("set_showcase_visible", true)
-		dragon_showcase.call("set_pedestal_visible", true)
+		dragon_showcase.call("set_showcase_visible", false)
+	player.visible = true
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", true)
 	hud.call("configure_catalog", player.call("get_character_catalog"), selected_character_id)
 	hud.call("configure_character_animations", player.call("get_available_animations"), String(player.call("get_current_showcase_animation")))
-	_sync_dragon_hud()
 	hud.call("show_characters", selected_character_id, total_coins, total_diamonds)
+
+func _open_dragon_page() -> void:
+	get_tree().paused = false
+	current_page = GamePage.DRAGON
+	is_running = false
+	is_game_over = false
+	AudioManager.set_gameplay_intensity(false)
+	if is_instance_valid(chaser):
+		chaser.call("hide_chaser")
+	player.visible = false
+	player.call("set_pedestal_visible", false)
+	if is_instance_valid(dragon_showcase):
+		dragon_showcase.position = Vector3(0.0, 0.20, 0.0)
+		dragon_showcase.rotation_degrees.y = 0.0
+		dragon_showcase.call("set_showcase_visible", true)
+		dragon_showcase.call("set_pedestal_visible", true)
+	_sync_dragon_hud()
+	hud.call("show_dragon", total_coins, total_diamonds)
 
 func _open_upgrade_page() -> void:
 	get_tree().paused = false
 	current_page = GamePage.UPGRADE
 	is_running = false
 	if is_instance_valid(dragon_showcase):
-		dragon_showcase.position = Vector3(-1.45, 0.22, -0.25)
-		dragon_showcase.rotation_degrees.y = 16.0
-		dragon_showcase.call("set_showcase_visible", true)
-		dragon_showcase.call("set_pedestal_visible", true)
+		dragon_showcase.call("set_showcase_visible", false)
+	player.visible = true
 	player.call("reset_player")
 	player.call("set_showcase_mode", true)
 	player.call("set_pedestal_visible", true)
@@ -803,6 +820,7 @@ func _start_run_with_intro() -> void:
 	AudioManager.set_gameplay_intensity(true)
 	if is_instance_valid(dragon_showcase):
 		dragon_showcase.call("set_showcase_visible", false)
+	player.visible = true
 	player.call("reset_player")
 	player.call("set_showcase_mode", false)
 	player.call("set_pedestal_visible", false)
@@ -1088,17 +1106,21 @@ func _process(delta: float) -> void:
 
 	match current_page:
 		GamePage.HOME:
-			target_pos = Vector3(0.65, 2.25, 5.85)
-			target_look = Vector3(-0.35, 1.05, -4.5)
-			target_fov = 60.0
+			target_pos = Vector3(0.45, 2.40, 6.45)
+			target_look = Vector3(-0.45, 1.25, -4.5)
+			target_fov = 62.0
 		GamePage.WELCOME, GamePage.LOADING, GamePage.MODE_SELECT, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS:
 			target_pos = Vector3(0.95, 2.35, 5.25)
 			target_look = Vector3(-0.35, 1.38, -4.5)
 			target_fov = 60.0
 		GamePage.CHARACTERS, GamePage.UPGRADE:
 			target_pos = Vector3(0.0, 1.75, 5.45)
-			target_look = Vector3(-0.45, 0.45, 0.0)
+			target_look = Vector3(-0.15, 0.55, 0.0)
 			target_fov = 54.0
+		GamePage.DRAGON:
+			target_pos = Vector3(0.0, 2.15, 6.30)
+			target_look = Vector3(0.0, 1.35, 0.0)
+			target_fov = 58.0
 		GamePage.INTRO:
 			# Crisp 2.4s Forward Scenic Jungle & Temple Tour — ALWAYS looking forward down -Z!
 			if _intro_timer < 0.85:
@@ -1302,7 +1324,7 @@ func _notification(what: int) -> void:
 				AudioManager.shutdown_for_exit()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			match current_page:
-				GamePage.MODE_SELECT, GamePage.CHARACTERS, GamePage.UPGRADE, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS, GamePage.GAME_OVER:
+				GamePage.MODE_SELECT, GamePage.CHARACTERS, GamePage.DRAGON, GamePage.UPGRADE, GamePage.SHOP, GamePage.PROFILE, GamePage.MORE, GamePage.SETTINGS, GamePage.GAME_OVER:
 					_open_home_page()
 				GamePage.HOME:
 					_open_welcome_page()
