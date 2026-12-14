@@ -239,13 +239,15 @@ func set_showcase_visible(show_d: bool) -> void:
 func play_animation(anim_name: String) -> void:
 	if _anim_player == null:
 		return
+	if active_anim == anim_name and not is_paused and _anim_player.is_playing() and _anim_player.current_animation == anim_name:
+		return
 	if _anim_player.has_animation(anim_name):
 		var anim_res: Animation = _anim_player.get_animation(anim_name)
 		if anim_res != null:
 			anim_res.loop_mode = Animation.LOOP_LINEAR
 		is_paused = false
 		active_anim = anim_name
-		_anim_player.play(anim_name, 0.16)
+		_anim_player.play(anim_name, 0.06)
 		_anim_player.advance(0.01)
 		_apply_fire_override()
 

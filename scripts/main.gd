@@ -355,6 +355,7 @@ func _setup_world_nodes() -> void:
 	add_child(player)
 	player.connect("model_loaded", _on_character_model_loaded)
 	player.connect("animations_changed", _on_player_animations_changed)
+	player.connect("active_animation_changed", _on_player_active_animation_changed)
 	player.call("select_character", selected_character_id)
 
 	chaser = Node3D.new()
@@ -435,6 +436,10 @@ func _on_player_animations_changed(anims: Array[Dictionary], active_anim: String
 	if is_instance_valid(hud):
 		hud.call("configure_character_animations", anims, active_anim)
 
+func _on_player_active_animation_changed(active_anim: String) -> void:
+	if is_instance_valid(hud):
+		hud.call("set_active_character_animation", active_anim)
+
 func _on_character_animation_pressed(anim_name: String) -> void:
 	if is_instance_valid(player):
 		player.call("play_showcase_animation", anim_name)
@@ -457,17 +462,21 @@ func _on_dragon_animations_ready(_anims: Array[Dictionary], _active_anim: String
 func _on_dragon_animation_pressed(anim_name: String) -> void:
 	if is_instance_valid(dragon_showcase):
 		dragon_showcase.call("play_animation", anim_name)
-		_sync_dragon_hud()
 
 func _on_dragon_fire_mode_pressed(mode: String) -> void:
 	if is_instance_valid(dragon_showcase):
 		dragon_showcase.call("set_fire_mode", mode)
-		_sync_dragon_hud()
 
 func _on_dragon_pause_toggled() -> void:
 	if is_instance_valid(dragon_showcase):
-		dragon_showcase.call("toggle_pause")
-		_sync_dragon_hud()
+		var paused_now: bool = bool(dragon_showcase.call("toggle_pause"))
+		if is_instance_valid(hud):
+			hud.call(
+				"set_dragon_ui_state",
+				String(dragon_showcase.call("get_active_animation")),
+				String(dragon_showcase.call("get_fire_mode")),
+				paused_now
+			)
 
 func _on_get_started_pressed() -> void:
 	current_page = GamePage.LOADING

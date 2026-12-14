@@ -95,6 +95,9 @@ var _anim_catalog: Array[Dictionary] = []
 var _active_anim_name: String = "run"
 var _anim_buttons_home: Dictionary = {}
 var _anim_buttons_char: Dictionary = {}
+var _cached_hero_anim_sig: String = ""
+var _styled_hero_anim: String = ""
+var _btn_style_cache: Dictionary = {}
 
 # Dedicated Dragon Showcase widgets (Completely separate from Character!)
 var dragon_coins_label: Label
@@ -109,6 +112,9 @@ var _dragon_paused: bool = false
 var _dragon_buttons: Dictionary = {}
 var _dragon_fire_btns: Dictionary = {}
 var _dragon_pause_btn: Button
+var _styled_dragon_anim: String = ""
+var _styled_dragon_fire: String = ""
+var _styled_dragon_pause: int = -1
 
 # Upgrade widgets
 var upg_coins_label: Label
@@ -227,6 +233,33 @@ func _make_style(bg: Color, border: Color, radius: int = 18, border_w: int = 2, 
 		sb.shadow_size = 8
 		sb.shadow_offset = Vector2(0, 4)
 	return sb
+
+func _get_cached_btn_style(key: String, bg: Color, border: Color, text_col: Color, font_px: int, radius: int, pad: int, shadow: bool) -> Dictionary:
+	if _btn_style_cache.has(key):
+		return _btn_style_cache[key] as Dictionary
+	var st: Dictionary = {
+		"font_px": font_px,
+		"text_col": text_col,
+		"normal": _make_style(bg, border, radius, 2, pad, shadow),
+		"hover": _make_style(bg.lightened(0.12), border.lightened(0.14), radius, 2, pad, shadow),
+		"pressed": _make_style(bg.darkened(0.14), border, radius, 2, pad, false),
+		"focus": _make_style(bg, border, radius, 2, pad, shadow)
+	}
+	_btn_style_cache[key] = st
+	return st
+
+func _apply_cached_btn_style(btn: Button, st: Dictionary) -> void:
+	if not is_instance_valid(btn):
+		return
+	var text_col: Color = st["text_col"]
+	btn.add_theme_font_size_override("font_size", int(st["font_px"]))
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", text_col)
+	btn.add_theme_color_override("font_pressed_color", text_col)
+	btn.add_theme_stylebox_override("normal", st["normal"])
+	btn.add_theme_stylebox_override("hover", st["hover"])
+	btn.add_theme_stylebox_override("pressed", st["pressed"])
+	btn.add_theme_stylebox_override("focus", st["focus"])
 
 func _style_button(btn: Button, bg: Color, border: Color, text_col: Color, font_px: int = 22, radius: int = 16) -> void:
 	btn.add_theme_font_size_override("font_size", font_px)
@@ -2087,16 +2120,22 @@ func configure_catalog(catalog: Array[Dictionary], active_id: String) -> void:
 	_refresh_character_buttons()
 
 func configure_character_animations(anims: Array[Dictionary], active_anim: String) -> void:
-	_anim_catalog = anims
-	_active_anim_name = active_anim
-	var has_anims: bool = not _anim_catalog.is_empty()
+	var sig_parts := PackedStringArray()
+	for entry: Dictionary in anims:
+		sig_parts.append(String(entry.get("id", "")))
+	var sig: String = "|".join(sig_parts)
+	var has_anims: bool = not anims.is_empty()
 	if is_instance_valid(home_anim_bar):
 		home_anim_bar.visible = has_anims
 	if is_instance_valid(char_anim_bar):
 		char_anim_bar.visible = has_anims
-	_rebuild_anim_strip(home_anim_row, _anim_buttons_home)
-	_rebuild_anim_strip(char_anim_row, _anim_buttons_char)
-	_refresh_anim_strip_styles()
+	if sig != _cached_hero_anim_sig or _anim_buttons_home.size() != anims.size():
+		_anim_catalog = anims
+		_cached_hero_anim_sig = sig
+		_styled_hero_anim = ""
+		_rebuild_anim_strip(home_anim_row, _anim_buttons_home)
+		_rebuild_anim_strip(char_anim_row, _anim_buttons_char)
+	set_active_character_animation(active_anim)
 
 func _rebuild_anim_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
 	btn_map.clear()
@@ -2105,6 +2144,13 @@ func _rebuild_anim_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
 	for ch: Node in row.get_children():
 		row.remove_child(ch)
 		ch.queue_free()
+	var idle_st: Dictionary = _get_cached_btn_style(
+		"hero_anim_idle",
+		Color(0.10, 0.16, 0.28),
+		Color(0.38, 0.64, 0.92),
+		Color(0.88, 0.94, 1.0),
+		13, 13, 10, false
+	)
 	for entry: Dictionary in _anim_catalog:
 		var anim_id: String = String(entry["id"])
 		var label_txt: String = String(entry["label"])
@@ -2112,26 +2158,48 @@ func _rebuild_anim_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
 		btn.text = label_txt
 		btn.custom_minimum_size = Vector2(96, 42)
 		btn.mouse_filter = Control.MOUSE_FILTER_PASS
+		_apply_cached_btn_style(btn, idle_st)
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_click()
-			_active_anim_name = anim_id
-			_refresh_anim_strip_styles()
+			set_active_character_animation(anim_id)
 			character_animation_pressed.emit(anim_id)
 		)
 		row.add_child(btn)
 		btn_map[anim_id] = btn
 
-func _refresh_anim_strip_styles() -> void:
+func set_active_character_animation(anim_name: String) -> void:
+	_active_anim_name = anim_name
+	if _styled_hero_anim == anim_name:
+		return
+	var idle_st: Dictionary = _get_cached_btn_style(
+		"hero_anim_idle",
+		Color(0.10, 0.16, 0.28),
+		Color(0.38, 0.64, 0.92),
+		Color(0.88, 0.94, 1.0),
+		13, 13, 10, false
+	)
+	var active_st: Dictionary = _get_cached_btn_style(
+		"hero_anim_active",
+		Color(0.92, 0.42, 0.10),
+		Color(1.0, 0.90, 0.36),
+		Color.WHITE,
+		14, 13, 10, false
+	)
 	for btn_map: Dictionary in [_anim_buttons_home, _anim_buttons_char]:
-		for key_var: Variant in btn_map.keys():
-			var anim_id: String = String(key_var)
-			var btn: Button = btn_map[anim_id]
-			if not is_instance_valid(btn):
-				continue
-			if anim_id == _active_anim_name:
-				_style_button(btn, Color(0.92, 0.42, 0.10), Color(1.0, 0.90, 0.36), Color.WHITE, 14, 13)
-			else:
-				_style_button(btn, Color(0.10, 0.16, 0.28), Color(0.38, 0.64, 0.92), Color(0.88, 0.94, 1.0), 13, 13)
+		if _styled_hero_anim != "" and btn_map.has(_styled_hero_anim):
+			var prev_btn: Button = btn_map[_styled_hero_anim] as Button
+			if is_instance_valid(prev_btn):
+				_apply_cached_btn_style(prev_btn, idle_st)
+		if anim_name != "" and btn_map.has(anim_name):
+			var next_btn: Button = btn_map[anim_name] as Button
+			if is_instance_valid(next_btn):
+				_apply_cached_btn_style(next_btn, active_st)
+	_styled_hero_anim = anim_name
+
+func _refresh_anim_strip_styles() -> void:
+	var cur: String = _active_anim_name
+	_styled_hero_anim = ""
+	set_active_character_animation(cur)
 
 func configure_dragon_animations(anims: Array, active_anim: String, fire_mode: String = "auto", is_paused: bool = false) -> void:
 	var typed_anims: Array[Dictionary] = []
@@ -2140,13 +2208,12 @@ func configure_dragon_animations(anims: Array, active_anim: String, fire_mode: S
 			typed_anims.append(item_var as Dictionary)
 	var needs_rebuild: bool = (typed_anims.size() != _dragon_anim_catalog.size()) or _dragon_buttons.is_empty()
 	_dragon_anim_catalog = typed_anims
-	_dragon_active_anim = active_anim
-	_dragon_fire_mode = fire_mode
-	_dragon_paused = is_paused
-	var has_anims: bool = not _dragon_anim_catalog.is_empty()
-	if needs_rebuild and has_anims:
+	if needs_rebuild and not _dragon_anim_catalog.is_empty():
+		_styled_dragon_anim = ""
+		_styled_dragon_fire = ""
+		_styled_dragon_pause = -1
 		_rebuild_dragon_strip(dragon_anim_row, _dragon_buttons)
-	_refresh_dragon_controls_styles()
+	set_dragon_ui_state(active_anim, fire_mode, is_paused)
 
 func _rebuild_dragon_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
 	btn_map.clear()
@@ -2155,6 +2222,13 @@ func _rebuild_dragon_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
 	for ch: Node in row.get_children():
 		row.remove_child(ch)
 		ch.queue_free()
+	var d_idle_st: Dictionary = _get_cached_btn_style(
+		"dragon_anim_idle",
+		Color(0.10, 0.14, 0.24),
+		Color(0.42, 0.54, 0.74),
+		Color(0.88, 0.94, 1.0),
+		13, 13, 5, false
+	)
 	for entry: Dictionary in _dragon_anim_catalog:
 		var anim_id: String = String(entry["id"])
 		var label_txt: String = String(entry["label"])
@@ -2162,52 +2236,83 @@ func _rebuild_dragon_strip(row: HBoxContainer, btn_map: Dictionary) -> void:
 		btn.text = label_txt
 		btn.custom_minimum_size = Vector2(118, 48)
 		btn.mouse_filter = Control.MOUSE_FILTER_PASS
+		_apply_cached_btn_style(btn, d_idle_st)
 		btn.pressed.connect(func() -> void:
 			AudioManager.play_click()
-			_dragon_active_anim = anim_id
-			_dragon_paused = false
-			_refresh_dragon_controls_styles()
+			set_dragon_ui_state(anim_id, _dragon_fire_mode, false)
 			dragon_animation_pressed.emit(anim_id)
 		)
 		row.add_child(btn)
 		btn_map[anim_id] = btn
 
-func _refresh_dragon_controls_styles() -> void:
+func set_dragon_ui_state(active_anim: String, fire_mode: String, is_paused: bool) -> void:
+	_dragon_active_anim = active_anim
+	_dragon_fire_mode = fire_mode
+	_dragon_paused = is_paused
+
 	if is_instance_valid(dragon_status_label):
 		var fire_txt: String = "Auto" if _dragon_fire_mode == "auto" else ("Hamesha ON" if _dragon_fire_mode == "on" else "OFF")
 		var pause_txt: String = " • PAUSED" if _dragon_paused else ""
 		dragon_status_label.text = "Anim: %s • Fire: %s%s" % [_dragon_active_anim, fire_txt, pause_txt]
 
-	for mode_var: Variant in _dragon_fire_btns.keys():
-		var mode_k: String = String(mode_var)
-		var fb_var: Variant = _dragon_fire_btns[mode_k]
-		if not (fb_var is Button) or not is_instance_valid(fb_var):
-			continue
-		var fb: Button = fb_var as Button
-		if mode_k == _dragon_fire_mode:
-			var bg: Color = Color(0.92, 0.44, 0.08) if mode_k == "auto" else (Color(0.86, 0.22, 0.08) if mode_k == "on" else Color(0.32, 0.38, 0.48))
-			var bd: Color = Color(1.0, 0.88, 0.34) if mode_k != "off" else Color(0.76, 0.84, 0.96)
-			_style_compact_button(fb, bg, bd, Color.WHITE, 14, 13)
-		else:
-			_style_compact_button(fb, Color(0.11, 0.14, 0.22), Color(0.36, 0.44, 0.56), Color(0.84, 0.90, 0.96), 13, 13)
+	if _styled_dragon_fire != _dragon_fire_mode:
+		var f_idle_st: Dictionary = _get_cached_btn_style(
+			"dragon_fire_idle",
+			Color(0.11, 0.14, 0.22),
+			Color(0.36, 0.44, 0.56),
+			Color(0.84, 0.90, 0.96),
+			13, 13, 5, false
+		)
+		for mode_var: Variant in _dragon_fire_btns.keys():
+			var mode_k: String = String(mode_var)
+			var fb_var: Variant = _dragon_fire_btns[mode_k]
+			if not (fb_var is Button) or not is_instance_valid(fb_var):
+				continue
+			var fb: Button = fb_var as Button
+			if mode_k == _dragon_fire_mode:
+				var bg: Color = Color(0.92, 0.44, 0.08) if mode_k == "auto" else (Color(0.86, 0.22, 0.08) if mode_k == "on" else Color(0.32, 0.38, 0.48))
+				var bd: Color = Color(1.0, 0.88, 0.34) if mode_k != "off" else Color(0.76, 0.84, 0.96)
+				_apply_cached_btn_style(fb, _get_cached_btn_style("dragon_fire_act_" + mode_k, bg, bd, Color.WHITE, 14, 13, 5, false))
+			elif _styled_dragon_fire == "" or mode_k == _styled_dragon_fire:
+				_apply_cached_btn_style(fb, f_idle_st)
+		_styled_dragon_fire = _dragon_fire_mode
 
-	if is_instance_valid(_dragon_pause_btn):
+	var p_int: int = 1 if _dragon_paused else 0
+	if _styled_dragon_pause != p_int and is_instance_valid(_dragon_pause_btn):
 		_dragon_pause_btn.text = "▶ Play" if _dragon_paused else "⏸ Pause"
 		if _dragon_paused:
-			_style_compact_button(_dragon_pause_btn, Color(0.14, 0.68, 0.28), Color(0.58, 1.0, 0.56), Color.WHITE, 14, 13)
+			_apply_cached_btn_style(_dragon_pause_btn, _get_cached_btn_style("dragon_pause_on", Color(0.14, 0.68, 0.28), Color(0.58, 1.0, 0.56), Color.WHITE, 14, 13, 5, false))
 		else:
-			_style_compact_button(_dragon_pause_btn, Color(0.16, 0.22, 0.34), Color(0.98, 0.72, 0.24), Color(1.0, 0.92, 0.52), 14, 13)
+			_apply_cached_btn_style(_dragon_pause_btn, _get_cached_btn_style("dragon_pause_off", Color(0.16, 0.22, 0.34), Color(0.98, 0.72, 0.24), Color(1.0, 0.92, 0.52), 14, 13, 5, false))
+		_styled_dragon_pause = p_int
 
-	for key_var: Variant in _dragon_buttons.keys():
-		var anim_id: String = String(key_var)
-		var btn_var: Variant = _dragon_buttons[anim_id]
-		if not (btn_var is Button) or not is_instance_valid(btn_var):
-			continue
-		var btn: Button = btn_var as Button
-		if anim_id == _dragon_active_anim:
-			_style_compact_button(btn, Color(0.90, 0.34, 0.08), Color(1.0, 0.88, 0.34), Color.WHITE, 14, 13)
-		else:
-			_style_compact_button(btn, Color(0.10, 0.14, 0.24), Color(0.42, 0.54, 0.74), Color(0.88, 0.94, 1.0), 13, 13)
+	if _styled_dragon_anim != _dragon_active_anim:
+		var d_idle_st: Dictionary = _get_cached_btn_style(
+			"dragon_anim_idle",
+			Color(0.10, 0.14, 0.24),
+			Color(0.42, 0.54, 0.74),
+			Color(0.88, 0.94, 1.0),
+			13, 13, 5, false
+		)
+		var d_act_st: Dictionary = _get_cached_btn_style(
+			"dragon_anim_active",
+			Color(0.90, 0.34, 0.08),
+			Color(1.0, 0.88, 0.34),
+			Color.WHITE,
+			14, 13, 5, false
+		)
+		if _styled_dragon_anim != "" and _dragon_buttons.has(_styled_dragon_anim):
+			var prev_db: Variant = _dragon_buttons[_styled_dragon_anim]
+			if prev_db is Button and is_instance_valid(prev_db):
+				_apply_cached_btn_style(prev_db as Button, d_idle_st)
+		if _dragon_active_anim != "" and _dragon_buttons.has(_dragon_active_anim):
+			var next_db: Variant = _dragon_buttons[_dragon_active_anim]
+			if next_db is Button and is_instance_valid(next_db):
+				_apply_cached_btn_style(next_db as Button, d_act_st)
+		_styled_dragon_anim = _dragon_active_anim
+
+func _refresh_dragon_controls_styles() -> void:
+	set_dragon_ui_state(_dragon_active_anim, _dragon_fire_mode, _dragon_paused)
 
 func show_characters(active_id: String, coins: int, diamonds: int) -> void:
 	_hide_all_pages()
@@ -2215,14 +2320,14 @@ func show_characters(active_id: String, coins: int, diamonds: int) -> void:
 	char_coins_label.text = "★ %d" % coins
 	char_diamonds_label.text = "♦ %d" % diamonds
 	_refresh_character_buttons()
-	_refresh_anim_strip_styles()
+	set_active_character_animation(_active_anim_name)
 	page_characters.visible = true
 
 func show_dragon(coins: int, diamonds: int) -> void:
 	_hide_all_pages()
 	dragon_coins_label.text = "★ %d" % coins
 	dragon_diamonds_label.text = "♦ %d" % diamonds
-	_refresh_dragon_controls_styles()
+	set_dragon_ui_state(_dragon_active_anim, _dragon_fire_mode, _dragon_paused)
 	page_dragon.visible = true
 
 func show_upgrade(hero_name: String, h_lvl: int, s_lvl: int, d_lvl: int, coins: int, _diamonds: int) -> void:

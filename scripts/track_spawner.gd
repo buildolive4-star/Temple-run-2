@@ -23,10 +23,10 @@ const GATE_TARGET_WIDTH: float = 20.5
 const HURDLE_POOL_SIZE: int = 3
 const ARCH_POOL_SIZE: int = 3
 const TORII_POOL_SIZE: int = 3
-const FIRE_POOL_SIZE: int = 2
-const CRYSTAL_POOL_SIZE: int = 2
+const FIRE_POOL_SIZE: int = 3
+const CRYSTAL_POOL_SIZE: int = 3
 const ANCIENT_OBS_POOL_SIZE: int = 2
-const GOBLIN_POOL_SIZE: int = 2
+const GOBLIN_POOL_SIZE: int = 3
 const SHIELD_POOL_SIZE: int = 1
 const MAGNET_POOL_SIZE: int = 1
 const BOOST_POOL_SIZE: int = 1
@@ -36,7 +36,7 @@ const ICE_ARCH_POOL_SIZE: int = 3
 const ICE_HURDLE_POOL_SIZE: int = 3
 const ICE_CRYSTAL_POOL_SIZE: int = 3
 const ICE_PINE_POOL_SIZE: int = 4
-const ICE_DRAGON_POOL_SIZE: int = 2
+const ICE_DRAGON_POOL_SIZE: int = 3
 const FIRE_DRAGON_POOL_SIZE: int = 4
 const COIN_POOL_SIZE: int = 24
 
@@ -655,10 +655,10 @@ func _create_shared_meshes() -> void:
 	mesh_crystal_ring.rings = 1
 
 	mesh_slide_warn_bar = BoxMesh.new()
-	mesh_slide_warn_bar.size = Vector3(2.12, 0.032, 0.24)
+	mesh_slide_warn_bar.size = Vector3(2.30, 0.08, 0.34)
 
 	mesh_torii_seal_bar = BoxMesh.new()
-	mesh_torii_seal_bar.size = Vector3(2.15, 0.14, 0.14)
+	mesh_torii_seal_bar.size = Vector3(2.26, 0.32, 0.32)
 
 	mesh_powerup_ring = TorusMesh.new()
 	mesh_powerup_ring.inner_radius = 0.78
@@ -994,6 +994,8 @@ func _attach_mesh_entries(parent: Node3D, mesh_set: Array[Dictionary], vis_range
 		mi.transform = md["local_xf"]
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visibility_range_end = vis_range
+		mi.extra_cull_margin = 16.0
+		mi.ignore_occlusion_culling = true
 		parent.add_child(mi)
 
 # ---------------------------------------------------------------------------
@@ -1120,6 +1122,8 @@ func _setup_fire_animation_pool() -> void:
 						core_meshes.append(m)
 					m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					m.visibility_range_end = 115.0
+					m.extra_cull_margin = 16.0
+					m.ignore_occlusion_culling = true
 					visible_meshes.append(m)
 
 				var ref_meshes: Array[MeshInstance3D] = core_meshes if not core_meshes.is_empty() else visible_meshes
@@ -1149,9 +1153,17 @@ func _setup_fire_animation_pool() -> void:
 
 					skel = _find_skeleton(root3d)
 					pivot.add_child(root3d)
-					var flame_core := _make_mesh(mesh_flame_orb, mat_ember, Vector3(0.0, 1.18, 0.0))
-					flame_core.scale = Vector3(1.15, 1.28, 1.15)
+					var fire_base_ring := _make_mesh(mesh_crystal_ring, mat_ember, Vector3(0.0, 0.04, 0.0))
+					fire_base_ring.extra_cull_margin = 16.0
+					pivot.add_child(fire_base_ring)
+					var flame_core := _make_mesh(mesh_flame_orb, mat_ember, Vector3(0.0, 0.72, 0.0))
+					flame_core.scale = Vector3(1.55, 1.85, 1.55)
+					flame_core.extra_cull_margin = 16.0
 					pivot.add_child(flame_core)
+					var flame_top := _make_mesh(mesh_flame_orb, mat_flame, Vector3(0.0, 1.32, 0.0))
+					flame_top.scale = Vector3(1.05, 1.40, 1.05)
+					flame_top.extra_cull_margin = 16.0
+					pivot.add_child(flame_top)
 				else:
 					root3d.queue_free()
 					_build_fallback_fire(pivot)
@@ -1230,7 +1242,11 @@ func _upgrade_torii_gate_dodge_pool() -> void:
 	for entry: Dictionary in _torii_pool:
 		var visual: Node3D = entry["visual"]
 		_clear_children(visual)
-		visual.add_child(_make_mesh(mesh_torii_seal_bar, mat_torii_seal, Vector3(0.0, 0.78, 0.0)))
+		# Dual solid glowing red/ember barrier beams so Torii Gate never looks like an open empty pass-through!
+		visual.add_child(_make_mesh(mesh_torii_seal_bar, mat_torii_seal, Vector3(0.0, 0.42, 0.0)))
+		visual.add_child(_make_mesh(mesh_torii_seal_bar, mat_ember, Vector3(0.0, 0.84, 0.0)))
+		visual.add_child(_make_mesh(mesh_hurdle_cap, mat_dark_stone, Vector3(-1.05, 0.50, 0.0)))
+		visual.add_child(_make_mesh(mesh_hurdle_cap, mat_dark_stone, Vector3(1.05, 0.50, 0.0)))
 		var holder := Node3D.new()
 		if rotate_90:
 			holder.rotation_degrees.y = 90.0
@@ -1282,6 +1298,8 @@ func _setup_goblin_obstacle_pool() -> void:
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 						m.visibility_range_end = 115.0
+						m.extra_cull_margin = 16.0
+						m.ignore_occlusion_culling = true
 
 					skel = _find_skeleton(root3d)
 					var anim_p: AnimationPlayer = _find_animation_player(root3d)
@@ -1770,6 +1788,8 @@ func _setup_pink_crystal_pool() -> void:
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 						m.visibility_range_end = 115.0
+						m.extra_cull_margin = 16.0
+						m.ignore_occlusion_culling = true
 
 					skel = _find_skeleton(root3d)
 					var anim_p: AnimationPlayer = _find_animation_player(root3d)
@@ -2015,19 +2035,19 @@ func _setup_ice_world_obstacles_and_dragons() -> void:
 		add_child(root)
 		_ice_pine_pool.append({"node": root, "visual": visual, "active": false, "warned": false})
 
-	# 5. Hovering / Charging 2.70m Ice Dragon Boss Obstacles + Grand Ice Dragon Landmarks!
-	var dragon_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 2.70, false, false)
+	# 5. Hovering / Charging Giant 2.95m Ice Dragon Boss Obstacles + Grand Ice Dragon Landmarks!
+	var dragon_obs_meshes: Array[Dictionary] = _extract_normalized_meshes("res://assets/ice_world/ice_dragon_3d_model_Clone1.glb", 3.05, false, false)
 	for i: int in range(ICE_DRAGON_POOL_SIZE):
 		var root := Node3D.new()
 		root.visible = false
 		root.position = Vector3(0.0, -40.0, 40.0)
 		var pivot := Node3D.new()
-		pivot.position = Vector3(0.0, 0.48, 0.0)
+		pivot.position = Vector3(0.0, 0.35, 0.0)
 		if not dragon_obs_meshes.is_empty():
 			var sz: Vector3 = dragon_obs_meshes[0]["aabb_size"]
-			var wfix: float = clampf(3.15 / maxf(sz.x, 0.25), 0.55, 1.35)
+			var wfix: float = clampf(3.45 / maxf(sz.x, 0.25), 0.72, 1.35)
 			var hld := Node3D.new()
-			hld.scale = Vector3(wfix, wfix, wfix)
+			hld.scale = Vector3(wfix, maxf(wfix, 0.96), wfix)
 			_attach_mesh_entries(hld, dragon_obs_meshes, 115.0)
 			pivot.add_child(hld)
 		else:
@@ -2128,8 +2148,9 @@ func _setup_fire_dragon_obstacle_pool() -> void:
 							body_meshes.append(m)
 					var ref_meshes: Array[MeshInstance3D] = body_meshes if not body_meshes.is_empty() else meshes
 					var aabb: AABB = _compute_combined_aabb(root3d, ref_meshes)
-					var s_h: float = 2.20 / maxf(aabb.size.y, 0.01)
-					var s_w: float = 2.70 / maxf(aabb.size.z, 0.01)
+					# Giant ~2.75m+ tall / ~3.65m wingspan Fire Dragon clearly towering over the 1.88m Hero!
+					var s_h: float = 2.95 / maxf(aabb.size.y, 0.01)
+					var s_w: float = 3.70 / maxf(aabb.size.z, 0.01)
 					var s: float = clampf(minf(s_h, s_w), 0.01, 500.0)
 					root3d.scale = Vector3(s, s, s)
 					var c: Vector3 = aabb.get_center()
@@ -2137,6 +2158,8 @@ func _setup_fire_dragon_obstacle_pool() -> void:
 					for m: MeshInstance3D in meshes:
 						m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 						m.visibility_range_end = 115.0
+						m.extra_cull_margin = 16.0
+						m.ignore_occlusion_culling = true
 					_collect_dragon_fire_nodes(root3d, fire_nodes)
 					ap = _find_animation_player(root3d)
 					if ap != null:
@@ -2155,10 +2178,15 @@ func _setup_fire_dragon_obstacle_pool() -> void:
 			_build_fallback_goblin(pivot)
 
 		root.add_child(pivot)
-		var slide_bar := _make_mesh(mesh_slide_warn_bar, mat_slide_warn, Vector3(0.0, 0.03, 0.0))
+		var slide_bar := _make_mesh(mesh_slide_warn_bar, mat_slide_warn, Vector3(0.0, 0.04, 0.0))
+		slide_bar.extra_cull_margin = 16.0
+		var overhead_beam := _make_mesh(mesh_arch_trim, mat_slide_warn, Vector3(0.0, 1.15, 0.0))
+		overhead_beam.extra_cull_margin = 16.0
+		slide_bar.add_child(overhead_beam)
 		slide_bar.visible = false
 		root.add_child(slide_bar)
 		var ring := _make_mesh(mesh_crystal_ring, mat_boost_glow, Vector3(0.0, 0.04, 0.0))
+		ring.extra_cull_margin = 16.0
 		ring.visible = true
 		root.add_child(ring)
 		add_child(root)
@@ -2208,8 +2236,8 @@ func _animate_active_fire_dragons(t: float, dt: float) -> void:
 		_set_fire_dragon_flame(entry, behavior == 1, t + ph)
 		match behavior:
 			0:
-				# High swoop hovering above slide clearance
-				pivot.position.y = 1.82 + sin(t * 5.6 + ph) * 0.10
+				# Swoop right above slide clearance (clearly in player sightline!)
+				pivot.position.y = 1.22 + sin(t * 5.6 + ph) * 0.06
 				pivot.rotation.z = sin(t * 3.4 + ph) * 0.06
 			1:
 				# Grounded fire-breather
@@ -2221,7 +2249,7 @@ func _animate_active_fire_dragons(t: float, dt: float) -> void:
 				pivot.rotation.z = sin(t * 4.2 + ph) * 0.04
 			_:
 				# Swooping lane-crosser banking toward target lane
-				pivot.position.y = 0.78 + sin(t * 6.4 + ph) * 0.16
+				pivot.position.y = 0.68 + sin(t * 6.4 + ph) * 0.14
 				var dir_x: float = signf(float(int(entry["target_lane"]) - int(entry["start_lane"])))
 				pivot.rotation.z = -dir_x * 0.28 + sin(t * 5.0 + ph) * 0.06
 
@@ -2411,8 +2439,8 @@ func _try_activate_fire_dragon(lane: int, z_pos: float, behavior_override: int =
 			pivot.rotation = Vector3.ZERO
 			match behavior:
 				0:
-					# Swoop High: Hovering overhead — SLIDE UNDER!
-					pivot.position = Vector3(0.0, 1.82, 0.0)
+					# Swoop High: Hovering right above slide clearance — SLIDE UNDER!
+					pivot.position = Vector3(0.0, 1.22, 0.0)
 					slide_bar.visible = true
 					ring.visible = false
 					_pick_dragon_anim(ap, ["Fly", "Hover", "Glide"])
@@ -2433,7 +2461,7 @@ func _try_activate_fire_dragon(lane: int, z_pos: float, behavior_override: int =
 					_set_fire_dragon_flame(entry, false, _anim_time)
 				_:
 					# Lane Cross: Sweeps laterally across adjacent lane — WATCH DIRECTION & SWIPE!
-					pivot.position = Vector3(0.0, 0.78, 0.0)
+					pivot.position = Vector3(0.0, 0.68, 0.0)
 					slide_bar.visible = false
 					ring.visible = true
 					var cross_anims: Array[String] = ["Bank Right", "Fly Fast"] if target_l > start_l else ["Bank Left", "Fly Fast"]
@@ -2646,6 +2674,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2668,6 +2699,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2690,6 +2724,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2712,6 +2749,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2734,6 +2774,10 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			_set_fire_entry_playing(entry, false)
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2758,6 +2802,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -28.0 and oz < -10.0:
@@ -2780,6 +2827,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2802,6 +2852,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2823,6 +2876,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2844,6 +2900,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2865,6 +2924,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -26.0 and oz < -10.0:
@@ -2886,6 +2948,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		n.position.z += dz
 		var oz: float = n.position.z
 		if not bool(entry.get("warned", false)) and oz > -28.0 and oz < -10.0:
@@ -2908,6 +2973,9 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 		if not bool(entry["active"]):
 			continue
 		var n: Node3D = entry["node"]
+		if not n.visible or absf(n.position.y) > 1.5:
+			entry["active"] = false
+			continue
 		var behavior: int = int(entry["behavior"])
 		n.position.z += dz
 		var oz: float = n.position.z
@@ -2942,7 +3010,7 @@ func advance_track(delta: float, speed: float, player_pos: Vector3, player_slidi
 					0:
 						hit_dragon = (oz > -0.48 and oz < 0.24) and (not player_sliding) and py < 2.05
 					1:
-						hit_dragon = (oz > -0.82 and oz < 0.24) and py < 2.15
+						hit_dragon = (oz > -0.54 and oz < 0.22) and py < 2.15
 					2:
 						hit_dragon = (oz > -0.48 and oz < 0.22) and py < 0.85
 					_:

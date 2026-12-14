@@ -2,6 +2,7 @@ extends CharacterBody3D
 
 signal model_loaded(character_id: String, display_name: String, model_path: String)
 signal animations_changed(anims: Array[Dictionary], active_anim: String)
+signal active_animation_changed(anim_name: String)
 
 const SEARCH_FOLDERS: Array[String] = [
 	"res://",
@@ -490,15 +491,17 @@ func get_current_showcase_animation() -> String:
 func play_showcase_animation(anim_name: String) -> void:
 	if anim_player == null or not _using_baked_anim:
 		return
+	if _active_play_state == "showcase:" + anim_name and anim_player.is_playing() and anim_player.current_animation == anim_name:
+		return
 	if anim_player.has_animation(anim_name):
 		var anim: Animation = anim_player.get_animation(anim_name)
 		if anim != null:
 			anim.loop_mode = Animation.LOOP_LINEAR
 		anim_player.speed_scale = 1.0
-		anim_player.play(anim_name, 0.16)
+		anim_player.play(anim_name, 0.06)
 		current_showcase_anim = anim_name
 		_active_play_state = "showcase:" + anim_name
-		animations_changed.emit(_available_anims, current_showcase_anim)
+		active_animation_changed.emit(current_showcase_anim)
 
 func _play_best_run_animation() -> bool:
 	if anim_player == null:
@@ -1265,6 +1268,8 @@ func _init_dust_pool() -> void:
 		})
 
 func _process(delta: float) -> void:
+	if not visible:
+		return
 	var dt: float = minf(delta, 0.05)
 	_aura_time += dt
 	if _dust_nodes.is_empty():
@@ -1379,7 +1384,9 @@ func _animate_idle(dt: float) -> void:
 	model_pivot.rotation.z = lerpf(model_pivot.rotation.z, 0.0, blend)
 
 	if _using_baked_anim and anim_player != null:
-		if not _active_play_state.begins_with("showcase:") or anim_player.current_animation != current_showcase_anim:
+		if anim_player.is_playing() and anim_player.current_animation == current_showcase_anim:
+			_active_play_state = "showcase:" + current_showcase_anim
+		elif not _active_play_state.begins_with("showcase:") or anim_player.current_animation != current_showcase_anim or not anim_player.is_playing():
 			play_showcase_animation(current_showcase_anim)
 		return
 	if skeleton == null:
